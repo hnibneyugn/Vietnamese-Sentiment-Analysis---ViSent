@@ -57,12 +57,25 @@
 
 ---
 
-## Module 3 – CI đầu tiên với Jenkins – <ngày>
+## Module 3 – CI đầu tiên với Jenkins – 2026-11-10
 - **Học được:**
+  - Dựng Jenkins LTS bằng Docker Compose (`Dockerfile.jenkins` + `docker-compose.ci.yml`) với named volume `jenkins_home` bền vững và tích hợp Docker CLI (`COPY --from=docker:cli`) để thực thi Docker-outside-of-Docker qua `/var/run/docker.sock`.
+  - Viết Declarative Pipeline (`pipelines/Jenkinsfile`) gồm 4 stage: `Checkout` → `Setup & Lint` (`ruff`) → `Test & Coverage` (`pytest --cov-fail-under=90` + xuất `reports/junit.xml`) → `Build Docker Images`.
 - **Lỗi gặp phải & nguyên nhân:**
+  - Lỗi `EXE002 The file is executable but no shebang is present`: Khi mount thư mục từ ổ đĩa NTFS của Windows vào container Linux, mọi file đều mang quyền `0777` (`+x`). Khắc phục bằng lệnh `find ... -exec chmod 644 {} +` ở stage `Checkout`.
+  - Lỗi `ModuleNotFoundError: No module named 'ml'` ở Stage 4: Mỗi khối `sh` trong Jenkins chạy một subshell mới nên `export PYTHONPATH="."` ở Stage 3 không truyền sang Stage 4. Khắc phục bằng cách khai báo `PYTHONPATH = "${WORKSPACE}"` trong khối `environment {}` toàn cục và chạy `python -m ml.src.models.train`.
+  - Lỗi `docker: not found`: Gói `apt` trên Debian 13 tách riêng CLI; khắc phục triệt để bằng cách copy binary từ image `docker:cli`.
 - **Trả lời câu hỏi Tự kiểm tra:**
+  - *Pipeline as Code (`Jenkinsfile` trong Git) có lợi gì so với cấu hình bằng giao diện Web?* ->
+    1. **Tự động hoá theo nhánh & sự kiện Git:** Đi kèm với code trong mọi nhánh/PR, khi push lên Git sẽ tự động chạy đúng quy trình CI tương ứng với phiên bản code đó.
+    2. **Quản lý phiên bản, Code Review & Khôi phục dễ dàng:** Mọi thay đổi trong pipeline đều có lịch sử `git commit`, được đồng nghiệp review qua Pull Request, có thể `git revert` nếu sửa sai, và không sợ mất cấu hình khi cài lại máy chủ Jenkins.
+  - *Vì sao nên chạy build/test/train nặng trên Agent (Worker) thay vì trên Jenkins Controller?* ->
+    1. **Giảm tải & chống treo máy chủ điều phối (Đúng như suy nghĩ của bạn):** Controller giữ nhiệm vụ quản lý giao diện Web, lập lịch job và lưu trữ trạng thái. Nếu chạy `docker build` hoặc train model nặng ngay trên Controller làm满 100% CPU/RAM hoặc đầy ổ cứng, toàn bộ hệ thống Jenkins sẽ bị đơ.
+    2. **Bảo mật (Cô lập quyền hạn):** Controller giữ toàn bộ mật khẩu/khoá bí mật (`jenkins_home/secrets`). Nếu cho phép code từ các nhánh bất kỳ chạy lệnh shell trực tiếp trên Controller, một đoạn script độc hại hoặc lệnh `rm -rf` nhầm có thể phá hỏng hoặc đánh cắp toàn bộ dữ liệu của Controller.
+    3. **Chuyên biệt hoá phần cứng (Sẽ dùng ở Module 8):** Controller chỉ cần máy CPU nhẹ, trong khi Agent có thể là máy gắn **GPU RTX 4060** (nhãn `agent { label 'gpu' }`) chuyên để fine-tune PhoBERT!
 - **Điều còn chưa hiểu (hỏi lại sau):**
-- **Thời gian thực tế:**
+  - Làm sao để khi `git push` lên Git server thì Jenkins tự động nhận diện và chạy mà không cần bấm nút **Build Now** (sẽ giải quyết bằng Gitea + Webhook ở Module 4).
+- **Thời gian thực tế:** 1.5 giờ
 
 ---
 

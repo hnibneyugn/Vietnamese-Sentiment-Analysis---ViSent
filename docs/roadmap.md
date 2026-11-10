@@ -196,7 +196,7 @@ Bản này sắp xếp lại dự án trong `mlops-local-jenkins-spec.md` thành
 | 0 | [x] | [x] | [x] | [x] | [x] | `m0-done` |
 | 1 | [x] | [x] | [x] | [x] | [x] | `m1-done` |
 | 2 | [x] | [x] | [x] | [x] | [x] | `m2-done` |
-| 3 | [ ] | [ ] | [ ] | [ ] | [ ] | `m3-done` |
+| 3 | [x] | [x] | [x] | [x] | [x] | `m3-done` |
 | 4 | [ ] | [ ] | [ ] | [ ] | [ ] | `m4-done` |
 | 5 | [ ] | [ ] | [ ] | [ ] | [ ] | `m5-done` |
 | 6 | [ ] | [ ] | [ ] | [ ] | [ ] | `m6-done` |
