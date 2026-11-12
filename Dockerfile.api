@@ -23,7 +23,7 @@ FROM python:3.12-slim AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PATH="/opt/venv/bin:$PATH" \
-    MODEL_PATH="/app/models/missing.joblib"
+    MODEL_PATH="/app/models/model.joblib"
 
 WORKDIR /app
 

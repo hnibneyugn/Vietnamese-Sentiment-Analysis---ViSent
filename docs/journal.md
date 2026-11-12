@@ -79,12 +79,24 @@
 
 ---
 
-## Module 4 – CD: Registry, Gitea, Webhook – <ngày>
+## Module 4 – CD: Registry, Gitea, Webhook – 2026-11-12
 - **Học được:**
+  - Dựng Gitea Server (`gitea/gitea:1.22` ở cổng `3000`) và Local Docker Registry (`registry:2` ở cổng `5000`) trên cùng mạng Docker `visent-net` với Jenkins.
+  - Cấu hình Jenkins Credentials (`registry-creds`), Multibranch Pipeline (`visent-cd`) và nối Webhook từ Gitea (`http://visent-jenkins:8080/multibranch-webhook-trigger/invoke?token=...`) để mỗi khi `git push gitea develop` là pipeline tự động kích hoạt.
+  - Nâng cấp `Jenkinsfile` lên 7 stage hoàn chỉnh: gắn tag Docker image theo mã `Git Short SHA`, đẩy lên Registry, nạp model vào Named Volume `visent_models`, deploy Staging và bắn Smoke Test kiểm tra `/health` + `/predict`.
+  - Viết script `scripts/rollback.sh` để khôi phục nhanh về tag Git SHA của commit liền trước (`HEAD~1`).
 - **Lỗi gặp phải & nguyên nhân:**
+  - Lỗi YAML `additional properties 'gitea', 'registry' not allowed` trong `docker-compose.ci.yml` do khối `gitea` và `registry` chưa thụt lề vào trong `services:`, kèm gõ nhầm `getea`, `contain_name` và thiếu dấu gạch dưới kép trong `GITEA__webhook__ALLOWED_HOST_LIST=*`.
+  - Lỗi `Conflict. The container name "/visent-api" is already in use` ở Stage 6: do container `visent-api` khởi tạo từ Windows ở Module 2 khác tên project Compose với Jenkins. Khắc phục bằng cờ `-p visent-app` và dọn container cũ trước khi `up -d`.
 - **Trả lời câu hỏi Tự kiểm tra:**
+  - *Deploy và Release khác nhau thế nào?* ->
+    1. **Deployment (Triển khai - Kỹ thuật):** Là hành động đưa phiên bản code/model mới lên hạ tầng máy chủ (ví dụ chạy container trên Staging hoặc đưa một model ở chế độ ẩn/shadow lên Production để kiểm tra lỗi còn tồn đọng hay không). Lúc này người dùng cuối có thể chưa nhìn thấy hoặc chưa dùng phiên bản đó.
+    2. **Release (Phát hành - Nghiệp vụ/Người dùng):** Là thời điểm điều hướng lưu lượng truy cập thật (traffic) của người dùng cuối sang phiên bản đã được kiểm chứng tốt nhất và ít lỗi nhất đó (ví dụ qua Gateway, Feature Flag, hoặc chuyển alias `Production` trong Model Registry ở Module 7).
+  - *Vì sao bắt buộc phải có Smoke Test ngay sau khi Deploy dù trước đó đã qua Lint & Unit Test?* ->
+    - Vì Lint và Unit Test chỉ kiểm tra cú pháp và từng hàm Python riêng lẻ trong môi trường giả lập (mock/`tmp_path`). Chúng không thể phát hiện các lỗi cấu hình hạ tầng khi ghép toàn bộ hệ thống lại với nhau như: sai biến môi trường `MODEL_PATH` trong `Dockerfile`, quên gắn Volume chứa model, lỗi phân quyền file trong container, hoặc Nginx cấu hình sai cổng proxy tới `api:8000`. Smoke Test gọi trực tiếp vào hệ thống vừa dựng lên để xác nhận toàn bộ luồng từ Gateway → API → Model hoạt động thật.
 - **Điều còn chưa hiểu (hỏi lại sau):**
-- **Thời gian thực tế:**
+  - Cách quản lý phiên bản cho các tập dữ liệu huấn luyện lớn và file model mà không đẩy trực tiếp vào Git (sẽ giải quyết bằng DVC + MinIO ở Module 5).
+- **Thời gian thực tế:** 2.0 giờ
 
 ---
 
