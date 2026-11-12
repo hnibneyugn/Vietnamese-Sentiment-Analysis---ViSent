@@ -55,7 +55,10 @@ def test_docker_compose_app_no_latest_tag_and_volume_mount() -> None:
     assert not str(api_svc.get("image", "")).endswith(":latest")
     assert not str(web_svc.get("image", "")).endswith(":latest")
     volumes = api_svc.get("volumes", [])
-    assert "./models:/app/models:ro" in volumes or "visent_models:/app/models:ro" in volumes
+    assert (
+        "./models:/app/models:ro" in volumes
+        or "visent_models:/app/models:ro" in volumes
+    )
     assert (
         web_svc.get("depends_on", {}).get("api", {}).get("condition")
         == "service_healthy"
