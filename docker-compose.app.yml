@@ -32,6 +32,7 @@ services:
 
 volumes:
   visent_models:
+    external: true
     name: visent_models
 
 networks:

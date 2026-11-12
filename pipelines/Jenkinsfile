@@ -84,7 +84,8 @@ pipeline {
                     docker cp models/model.joblib visent-model-loader:/models/model.joblib
                     docker rm -f visent-model-loader
 
-                    IMAGE_TAG=${IMAGE_TAG} REGISTRY_URL=${REGISTRY_URL} docker compose -f docker-compose.app.yml up -d --pull always
+                    docker rm -f visent-api visent-web vinsent-web 2>/dev/null || true
+                    IMAGE_TAG=${IMAGE_TAG} REGISTRY_URL=${REGISTRY_URL} docker compose -p visent-app -f docker-compose.app.yml up -d --pull always
                 '''
             }
         }
