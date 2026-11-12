@@ -3,17 +3,18 @@ pipeline {
 
     environment {
         VENV_DIR = "${WORKSPACE}/.venv-ci"
-        IMAGE_TAG = "ci-${BUILD_NUMBER}"
         PYTHONPATH = "${WORKSPACE}"
+        REGISTRY_URL = "localhost:5000"
     }
 
     stages {
         stage('Checkout') {
             steps {
                 sh '''
-                    echo "=== [Stage 1] Đồng bộ mã nguồn vào Workspace ==="
-                    tar -C /workspace/visent --exclude='.venv' --exclude='.git' --exclude='.mypy_cache' --exclude='.pytest_cache' --exclude='.ruff_cache' -cf - . | tar -xf -
+                    echo "=== [Stage 1] Kiểm tra mã nguồn từ Gitea & Quyền file ==="
                     find backend ml scripts tests -type f -name "*.py" -exec chmod 644 {} +
+                    git rev-parse --short HEAD > .git_short_sha
+                    echo "Commit SHA hiện tại: $(cat .git_short_sha)"
                 '''
             }
         }
@@ -35,7 +36,6 @@ pipeline {
             steps {
                 sh '''
                     echo "=== [Stage 3] Chạy Pytest & Kiểm tra Coverage >= 90% ==="
-                    export PYTHONPATH="."
                     ${VENV_DIR}/bin/pytest -p no:anyio tests/ -v \
                         --cov=backend --cov=ml --cov=scripts \
                         --cov-branch \
@@ -49,11 +49,80 @@ pipeline {
         stage('Build Docker Images') {
             steps {
                 sh '''
-                    echo "=== [Stage 4] Huấn luyện model baseline & Build Docker Images ==="
+                    echo "=== [Stage 4] Huấn luyện model & Build Docker Images (Tag = Git SHA) ==="
+                    IMAGE_TAG=$(cat .git_short_sha)
                     ${VENV_DIR}/bin/python -m ml.src.models.train
-                    docker build -f Dockerfile.api -t visent-api:${IMAGE_TAG} .
-                    docker build -f Dockerfile.web -t visent-web:${IMAGE_TAG} .
-                    docker images | grep visent-
+                    docker build -f Dockerfile.api -t ${REGISTRY_URL}/visent-api:${IMAGE_TAG} .
+                    docker build -f Dockerfile.web -t ${REGISTRY_URL}/visent-web:${IMAGE_TAG} .
+                '''
+            }
+        }
+
+        stage('Push to Registry') {
+            steps {
+                withCredentials([usernamePassword(credentialsId: 'registry-creds', usernameVariable: 'REG_USER', passwordVariable: 'REG_PASS')]) {
+                    sh '''
+                        echo "=== [Stage 5] Đăng nhập & Đẩy Image lên Local Registry ==="
+                        IMAGE_TAG=$(cat .git_short_sha)
+                        echo "${REG_PASS}" | docker login ${REGISTRY_URL} -u "${REG_USER}" --password-stdin
+                        docker push ${REGISTRY_URL}/visent-api:${IMAGE_TAG}
+                        docker push ${REGISTRY_URL}/visent-web:${IMAGE_TAG}
+                        echo "${IMAGE_TAG}" > .last_deployed_tag
+                    '''
+                }
+            }
+        }
+
+        stage('Deploy Staging') {
+            steps {
+                sh '''
+                    echo "=== [Stage 6] Nạp Model vào Volume & Deploy Staging ==="
+                    IMAGE_TAG=$(cat .git_short_sha)
+                    docker volume create visent_models
+                    docker rm -f visent-model-loader 2>/dev/null || true
+                    docker create --name visent-model-loader -v visent_models:/models python:3.12-slim
+                    docker cp models/model.joblib visent-model-loader:/models/model.joblib
+                    docker rm -f visent-model-loader
+
+                    IMAGE_TAG=${IMAGE_TAG} REGISTRY_URL=${REGISTRY_URL} docker compose -f docker-compose.app.yml up -d --pull always
+                '''
+            }
+        }
+
+        stage('Smoke Test') {
+            steps {
+                sh '''
+                    echo "=== [Stage 7] Chạy Smoke Test kiểm tra /health và /predict trên Staging ==="
+                    ${VENV_DIR}/bin/python -c "
+import json, time, urllib.request
+
+health_url = 'http://visent-web:8080/api/health'
+predict_url = 'http://visent-web:8080/api/predict'
+
+for attempt in range(15):
+    try:
+        with urllib.request.urlopen(health_url, timeout=3) as resp:
+            data = json.loads(resp.read().decode('utf-8'))
+            if resp.status == 200 and data.get('status') == 'ok' and data.get('model_loaded') is True:
+                print('Smoke Test /health OK:', data)
+                break
+    except Exception as e:
+        print(f'Đợi dịch vụ sẵn sàng (lần {attempt + 1}/15): {e}')
+    time.sleep(2)
+else:
+    raise SystemExit('SMOKE TEST FAILED: /health không phản hồi trạng thái ok!')
+
+req = urllib.request.Request(
+    predict_url,
+    data=json.dumps({'text': 'Sản phẩm đóng gói cẩn thận, giao hàng siêu nhanh!'}).encode('utf-8'),
+    headers={'Content-Type': 'application/json'},
+    method='POST',
+)
+with urllib.request.urlopen(req, timeout=5) as resp:
+    pred = json.loads(resp.read().decode('utf-8'))
+    print('Smoke Test /predict OK:', pred)
+    assert resp.status == 200 and pred.get('label') == 'positive', f'Dự đoán sai: {pred}'
+"
                 '''
             }
         }

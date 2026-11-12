@@ -3,25 +3,38 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.api
-    image: visent-api:0.2.0
+    image: ${REGISTRY_URL:-localhost:5000}/visent-api:${IMAGE_TAG:-0.2.0}
     container_name: visent-api
     environment:
       - MODEL_PATH=/app/models/model.joblib
     volumes:
-      - ./models:/app/models:ro
+      - visent_models:/app/models:ro
     ports:
       - "8000:8000"
+    networks:
+      - visent-net
     restart: unless-stopped
-  
+
   web:
     build:
       context: .
       dockerfile: Dockerfile.web
-    image: visent-web:0.2.0
-    container_name: vinsent-web
-    ports: 
+    image: ${REGISTRY_URL:-localhost:5000}/visent-web:${IMAGE_TAG:-0.2.0}
+    container_name: visent-web
+    ports:
       - "8080:8080"
     depends_on:
       api:
         condition: service_healthy
+    networks:
+      - visent-net
     restart: unless-stopped
+
+volumes:
+  visent_models:
+    name: visent_models
+
+networks:
+  visent-net:
+    external: true
+    name: visent-net
