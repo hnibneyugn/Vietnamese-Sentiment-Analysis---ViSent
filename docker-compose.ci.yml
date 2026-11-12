@@ -13,7 +13,42 @@ services:
       - jenkins_home:/var/jenkins_home
       - /var/run/docker.sock:/var/run/docker.sock
       - ./:/workspace/visent:ro
+    networks:
+      - visent-net
+    restart: unless-stopped
+
+  gitea:
+    image: gitea/gitea:1.22
+    container_name: visent-gitea
+    environment:
+      - USER_UID=1000
+      - USER_GID=1000
+      - GITEA__webhook__ALLOWED_HOST_LIST=*
+    ports:
+      - "3000:3000"
+      - "2222:22"
+    volumes:
+      - gitea_data:/data
+    networks:
+      - visent-net
+    restart: unless-stopped
+
+  registry:
+    image: registry:2
+    container_name: visent-registry
+    ports:
+      - "5000:5000"
+    volumes:
+      - registry_data:/var/lib/registry
+    networks:
+      - visent-net
     restart: unless-stopped
 
 volumes:
   jenkins_home:
+  gitea_data:
+  registry_data:
+
+networks:
+  visent-net:
+    name: visent-net
