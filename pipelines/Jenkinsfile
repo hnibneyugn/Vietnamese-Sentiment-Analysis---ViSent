@@ -12,6 +12,8 @@ pipeline {
             steps {
                 sh '''
                     echo "=== [Stage 1] Kiểm tra mã nguồn từ Gitea & Quyền file ==="
+                    mkdir -p data/raw
+                    cp -n /workspace/visent/data/raw/reviews_sample.csv data/raw/ 2>/dev/null || true
                     find backend ml scripts tests -type f -name "*.py" -exec chmod 644 {} +
                     git rev-parse --short HEAD > .git_short_sha
                     echo "Commit SHA hiện tại: $(cat .git_short_sha)"

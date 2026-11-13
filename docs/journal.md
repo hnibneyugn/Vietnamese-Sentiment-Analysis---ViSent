@@ -100,12 +100,22 @@
 
 ---
 
-## Module 5 – Version dữ liệu với DVC – <ngày>
+## Module 5 – Version dữ liệu với DVC – 2026-11-13
 - **Học được:**
+  - Dựng kho lưu trữ đối tượng chuẩn S3 nội bộ bằng `pgsty/silo` và `pgsty/mc` (`docker-compose.data.yml`), tự động khởi tạo 2 bucket `visent-dvc` và `visent-mlflow`.
+  - Khởi tạo DVC (`dvc init`), chuyển `data/raw/reviews_sample.csv` sang DVC quản lý (`reviews_sample.csv.dvc`), cấu hình remote S3 trỏ về MinIO (tách thông tin nhạy cảm vào `.dvc/config.local` bằng cờ `--local`) và đẩy dữ liệu bằng `dvc push`.
+  - Thiết kế pipeline 3 chặng (`prepare` → `train` → `evaluate`) trong `dvc.yaml` kết hợp `params.yaml`. Thực nghiệm xoá dữ liệu và khôi phục bằng `dvc pull`, cũng như thay đổi tham số `train.c_value` để thấy DVC tự động bỏ qua stage `prepare` không thay đổi (`Stage 'prepare' didn't change, skipping`).
 - **Lỗi gặp phải & nguyên nhân:**
+  - Lỗi `pull access denied for minio/mc` và `minio/minio`: Do phía MinIO đã gỡ bỏ các image Community Edition trên Docker Hub; khắc phục bằng cách chuyển sang bộ image mã nguồn mở tương thích 100% là `pgsty/silo:latest` và `pgsty/mc:latest`.
+  - Lỗi `mcli: command not found` trong `visent-minio-init`: Do binary bên trong container `pgsty/mc` giữ nguyên tên là `mc`; đổi thành `mc` thì tạo bucket thành công ngay.
 - **Trả lời câu hỏi Tự kiểm tra:**
+  - *`dvc.lock` lưu gì?* -> Lưu trạng thái chụp nhanh (snapshot) của toàn bộ các stage (`prepare` → `train` → `evaluate`), bao gồm: câu lệnh thực thi (`cmd`), giá trị cụ thể của từng siêu tham số (`params`), và quan trọng nhất là **mã băm `md5` + kích thước (`size`)** của tất cả các file đầu vào (`deps`: dữ liệu + code) lẫn file đầu ra (`outs`: `train.csv`, `test.csv`, `model.joblib`, `eval_metrics.json`).
+  - *Vì sao nó giúp tái lập thí nghiệm?* ->
+    1. **Liên kết chặt chẽ Git Commit ↔ Phiên bản Dữ liệu/Model trên Bucket (Đúng như bạn nêu):** Mỗi mã `md5` trong `dvc.lock` chính là địa chỉ định danh duy nhất của file đó nằm trong bucket `visent-dvc` trên MinIO (`storage/files/md5/...`). Khi `git checkout <commit_cũ>` kèm `dvc checkout` (hoặc `dvc pull`), DVC nhìn vào mã `md5` trong `dvc.lock` của commit đó để kéo đúng bộ dữ liệu `train.csv`, `test.csv` và `model.joblib` của thời điểm đó về.
+    2. **Phát hiện sự thay đổi theo DAG (Caching thông minh):** Khi chạy `dvc repro`, DVC so sánh mã `md5` hiện tại của code/data/params với mã `md5` trong `dvc.lock`. Stage nào không đổi mã `md5` sẽ được bỏ qua ngay, giúp tiết kiệm hàng giờ huấn luyện lại không cần thiết.
 - **Điều còn chưa hiểu (hỏi lại sau):**
-- **Thời gian thực tế:**
+  - Khi chạy thử nghiệm 10 lần với 10 bộ siêu tham số khác nhau, làm sao để nhìn thấy biểu đồ so sánh trực quan tất cả các lần chạy trên giao diện Web (sẽ giải quyết bằng MLflow Tracking ở Module 6).
+- **Thời gian thực tế:** 1.5 giờ
 
 ---
 

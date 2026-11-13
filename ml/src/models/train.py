@@ -1,11 +1,14 @@
-"""Mô-đun huấn luyện mô hình baseline TF-IDF + Logistic Regression (Module 1)."""
+"""Mô-đun huấn luyện mô hình baseline TF-IDF + Logistic Regression (Module 1 & 5)."""
 
+import argparse
 import csv
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 import joblib
+import yaml
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, f1_score
@@ -14,7 +17,9 @@ from sklearn.pipeline import Pipeline
 from ml.src.preprocess import preprocess_text
 
 DEFAULT_DATA_PATH = Path("data/raw/reviews_sample.csv")
+DEFAULT_PROCESSED_TRAIN_PATH = Path("data/processed/train.csv")
 DEFAULT_MODEL_PATH = Path("models/model.joblib")
+DEFAULT_PARAMS_PATH = Path("params.yaml")
 VALID_LABELS = {"positive", "negative", "neutral"}
 
 
@@ -26,6 +31,34 @@ class TrainResult:
     num_samples: int
     accuracy: float
     macro_f1: float
+
+
+@dataclass(frozen=True)
+class TrainParams:
+    """Các siêu tham số huấn luyện đọc từ params.yaml."""
+
+    max_features: int = 5000
+    c_value: float = 1.0
+    ngram_max: int = 2
+    random_state: int = 42
+
+
+def load_train_params(params_path: Path = DEFAULT_PARAMS_PATH) -> TrainParams:
+    """Đọc siêu tham số huấn luyện từ file params.yaml nếu tồn tại."""
+    if not params_path.exists():
+        return TrainParams()
+
+    raw = yaml.safe_load(params_path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        return TrainParams()
+
+    train_cfg = cast(dict[str, object], raw.get("train", {}))
+    return TrainParams(
+        max_features=int(cast(int | str, train_cfg.get("max_features", 5000))),
+        c_value=float(cast(float | int | str, train_cfg.get("c_value", 1.0))),
+        ngram_max=int(cast(int | str, train_cfg.get("ngram_max", 2))),
+        random_state=int(cast(int | str, train_cfg.get("random_state", 42))),
+    )
 
 
 def load_dataset(csv_path: Path) -> tuple[list[str], list[str]]:
@@ -73,7 +106,10 @@ def load_dataset(csv_path: Path) -> tuple[list[str], list[str]]:
 
 
 def build_pipeline(
-    max_features: int = 5000, c_value: float = 1.0, random_state: int = 42
+    max_features: int = 5000,
+    c_value: float = 1.0,
+    ngram_max: int = 2,
+    random_state: int = 42,
 ) -> Pipeline:
     """Khởi tạo pipeline gồm TfidfVectorizer và LogisticRegression."""
     return Pipeline(
@@ -81,7 +117,7 @@ def build_pipeline(
             (
                 "tfidf",
                 TfidfVectorizer(
-                    ngram_range=(1, 2),
+                    ngram_range=(1, ngram_max),
                     max_features=max_features,
                     sublinear_tf=True,
                 ),
@@ -101,10 +137,17 @@ def build_pipeline(
 def train_and_save(
     data_path: Path = DEFAULT_DATA_PATH,
     model_path: Path = DEFAULT_MODEL_PATH,
+    params_path: Path = DEFAULT_PARAMS_PATH,
 ) -> TrainResult:
     """Huấn luyện mô hình trên tập dữ liệu và lưu artifact bằng joblib."""
     texts, labels = load_dataset(data_path)
-    pipeline = build_pipeline()
+    params = load_train_params(params_path)
+    pipeline = build_pipeline(
+        max_features=params.max_features,
+        c_value=params.c_value,
+        ngram_max=params.ngram_max,
+        random_state=params.random_state,
+    )
     pipeline.fit(texts, labels)
 
     preds = pipeline.predict(texts)
@@ -122,15 +165,35 @@ def train_and_save(
     )
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     """Điểm khởi chạy CLI để huấn luyện mô hình baseline."""
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
-    result = train_and_save()
+    parser = argparse.ArgumentParser(
+        description="Huấn luyện mô hình cảm xúc tiếng Việt."
+    )
+    parser.add_argument(
+        "--data-path",
+        type=Path,
+        default=None,
+        help="Đường dẫn file CSV huấn luyện (mặc định tự chọn data/processed/train.csv hoặc data/raw/reviews_sample.csv).",
+    )
+    args = parser.parse_args(argv if argv is not None else [])
+
+    resolved_data = args.data_path
+    if resolved_data is None:
+        resolved_data = (
+            DEFAULT_PROCESSED_TRAIN_PATH
+            if DEFAULT_PROCESSED_TRAIN_PATH.exists()
+            else DEFAULT_DATA_PATH
+        )
+
+    result = train_and_save(data_path=resolved_data, model_path=DEFAULT_MODEL_PATH)
     print("=" * 64)
-    print("  VISENT MLOPS — HUẤN LUYỆN MODEL BASELINE (MODULE 1)")
+    print("  VISENT MLOPS — HUẤN LUYỆN MODEL BASELINE")
     print("=" * 64)
+    print(f"  Tập dữ liệu huấn luyện  : {resolved_data}")
     print(f"  Số lượng mẫu huấn luyện : {result.num_samples}")
     print(f"  Độ chính xác (Accuracy) : {result.accuracy:.4f}")
     print(f"  Điểm Macro F1           : {result.macro_f1:.4f}")
@@ -140,4 +203,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

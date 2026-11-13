@@ -26,7 +26,7 @@ setup:
 	uv pip install -r requirements.txt
 
 train:
-	uv run python ml/src/models/train.py
+	uv run dvc repro || uv run python -m ml.src.models.train
 
 run-api:
 	uv run uvicorn backend.api.main:app --reload --host 0.0.0.0 --port 8000

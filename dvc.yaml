@@ -1,0 +1,38 @@
+stages:
+  prepare:
+    cmd: python -m ml.src.data.prepare
+    deps:
+      - data/raw/reviews_sample.csv
+      - ml/src/data/prepare.py
+      - ml/src/preprocess.py
+    params:
+      - prepare.test_size
+      - prepare.random_state
+    outs:
+      - data/processed/train.csv
+      - data/processed/test.csv
+
+  train:
+    cmd: python -m ml.src.models.train --data-path data/processed/train.csv
+    deps:
+      - data/processed/train.csv
+      - ml/src/models/train.py
+      - ml/src/preprocess.py
+    params:
+      - train.max_features
+      - train.c_value
+      - train.ngram_max
+      - train.random_state
+    outs:
+      - models/model.joblib
+
+  evaluate:
+    cmd: python -m ml.src.models.evaluate
+    deps:
+      - data/processed/test.csv
+      - models/model.joblib
+      - ml/src/models/evaluate.py
+    metrics:
+      - metrics/eval_metrics.json:
+          cache: false
+

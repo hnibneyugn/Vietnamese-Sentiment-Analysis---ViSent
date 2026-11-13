@@ -1,0 +1,76 @@
+schema: '2.0'
+stages:
+  prepare:
+    cmd: python -m ml.src.data.prepare
+    deps:
+    - path: data/raw/reviews_sample.csv
+      hash: md5
+      md5: 0b33918c2ee3a26c02e7691e81595170
+      size: 2759
+    - path: ml/src/data/prepare.py
+      hash: md5
+      md5: 10c4914ec96ac4af1a83f9a05b48b50f
+      size: 2684
+    - path: ml/src/preprocess.py
+      hash: md5
+      md5: b3166ad94934e3733e6f05fa0ec934b1
+      size: 1427
+    params:
+      params.yaml:
+        prepare.random_state: 42
+        prepare.test_size: 0.2
+    outs:
+    - path: data/processed/test.csv
+      hash: md5
+      md5: 42febe5d5b64d7d39c37d877b241a54e
+      size: 549
+    - path: data/processed/train.csv
+      hash: md5
+      md5: c5bbe29ea1f37bcf5d24394a2f96f29c
+      size: 2123
+  train:
+    cmd: python -m ml.src.models.train --data-path data/processed/train.csv
+    deps:
+    - path: data/processed/train.csv
+      hash: md5
+      md5: c5bbe29ea1f37bcf5d24394a2f96f29c
+      size: 2123
+    - path: ml/src/models/train.py
+      hash: md5
+      md5: e3f143c5587e3fdc0007a57fa4bf8a94
+      size: 6663
+    - path: ml/src/preprocess.py
+      hash: md5
+      md5: b3166ad94934e3733e6f05fa0ec934b1
+      size: 1427
+    params:
+      params.yaml:
+        train.c_value: 1.0
+        train.max_features: 5000
+        train.ngram_max: 2
+        train.random_state: 42
+    outs:
+    - path: models/model.joblib
+      hash: md5
+      md5: b865c692c926fdf411d05fa93205f471
+      size: 31908
+  evaluate:
+    cmd: python -m ml.src.models.evaluate
+    deps:
+    - path: data/processed/test.csv
+      hash: md5
+      md5: 42febe5d5b64d7d39c37d877b241a54e
+      size: 549
+    - path: ml/src/models/evaluate.py
+      hash: md5
+      md5: 72c151ef38a20a2e058a5234dc820ad5
+      size: 1749
+    - path: models/model.joblib
+      hash: md5
+      md5: b865c692c926fdf411d05fa93205f471
+      size: 31908
+    outs:
+    - path: metrics/eval_metrics.json
+      hash: md5
+      md5: a6363ee970611e283fb0348ceef9dbe3
+      size: 83

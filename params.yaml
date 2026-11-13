@@ -1,0 +1,10 @@
+prepare:
+  test_size: 0.2
+  random_state: 42
+
+train:
+  max_features: 5000
+  c_value: 1.0
+  ngram_max: 2
+  random_state: 42
+
