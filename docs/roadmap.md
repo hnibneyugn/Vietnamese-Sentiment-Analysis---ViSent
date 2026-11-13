@@ -191,21 +191,21 @@ Bản này sắp xếp lại dự án trong `mlops-local-jenkins-spec.md` thành
 
 ## Bảng theo dõi tiến độ
 
-| Module | Học | Làm | Kiểm tra | Phá thử | Ghi chú | Tag git |
-|---|---|---|---|---|---|---|
-| 0 | [x] | [x] | [x] | [x] | [x] | `m0-done` |
-| 1 | [x] | [x] | [x] | [x] | [x] | `m1-done` |
-| 2 | [x] | [x] | [x] | [x] | [x] | `m2-done` |
-| 3 | [x] | [x] | [x] | [x] | [x] | `m3-done` |
-| 4 | [x] | [x] | [x] | [x] | [x] | `m4-done` |
-| 5 | [x] | [x] | [x] | [x] | [x] | `m5-done` |
-| 6 | [ ] | [ ] | [ ] | [ ] | [ ] | `m6-done` |
-| 7 | [ ] | [ ] | [ ] | [ ] | [ ] | `m7-done` |
-| 8 | [ ] | [ ] | [ ] | [ ] | [ ] | `m8-done` |
-| 9 | [ ] | [ ] | [ ] | [ ] | [ ] | `m9-done` |
-| 10 | [ ] | [ ] | [ ] | [ ] | [ ] | `m10-done` |
-| 11 | [ ] | [ ] | [ ] | [ ] | [ ] | `m11-done` |
-| 12 | [ ] | [ ] | [ ] | [ ] | [ ] | `m12-done` |
+| Module | Học | Làm | Kiểm tra | Phá thử | Ghi chú | Tag git | Tài liệu Guide |
+|---|---|---|---|---|---|---|---|
+| 0 | [x] | [x] | [x] | [x] | [x] | `m0-done` | [module-00-guide.md](module-00-guide.md) |
+| 1 | [x] | [x] | [x] | [x] | [x] | `m1-done` | [module-01-guide.md](module-01-guide.md) |
+| 2 | [x] | [x] | [x] | [x] | [x] | `m2-done` | [module-02-guide.md](module-02-guide.md) |
+| 3 | [x] | [x] | [x] | [x] | [x] | `m3-done` | [module-03-guide.md](module-03-guide.md) |
+| 4 | [x] | [x] | [x] | [x] | [x] | `m4-done` | [module-04-guide.md](module-04-guide.md) |
+| 5 | [x] | [x] | [x] | [x] | [x] | `m5-done` | [module-05-guide.md](module-05-guide.md) |
+| 6 | [ ] | [ ] | [ ] | [ ] | [ ] | `m6-done` | *(Tự động tạo khi xong M6)* |
+| 7 | [ ] | [ ] | [ ] | [ ] | [ ] | `m7-done` | *(Tự động tạo khi xong M7)* |
+| 8 | [ ] | [ ] | [ ] | [ ] | [ ] | `m8-done` | *(Tự động tạo khi xong M8)* |
+| 9 | [ ] | [ ] | [ ] | [ ] | [ ] | `m9-done` | *(Tự động tạo khi xong M9)* |
+| 10 | [ ] | [ ] | [ ] | [ ] | [ ] | `m10-done` | *(Tự động tạo khi xong M10)* |
+| 11 | [ ] | [ ] | [ ] | [ ] | [ ] | `m11-done` | *(Tự động tạo khi xong M11)* |
+| 12 | [ ] | [ ] | [ ] | [ ] | [ ] | `m12-done` | *(Tự động tạo khi xong M12)* |
 
 ## Từ khoá tra cứu theo module
 

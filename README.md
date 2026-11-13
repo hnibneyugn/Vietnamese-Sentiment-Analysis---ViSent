@@ -8,16 +8,16 @@ Dự án thực hành **End-to-End MLOps** cho bài toán phân tích cảm xúc
 
 ```mermaid
 flowchart LR
-    Dev["Developer"] -->|git push| Gitea["Gitea (Git Server)"]
-    Gitea -->|webhook| Jenkins["Jenkins CI/CD + CT"]
-    Jenkins -->|pull/push data| MinIO["MinIO (DVC & Artifacts)"]
-    Jenkins -->|log runs & register| MLflow["MLflow (Tracking & Registry)"]
-    Jenkins -->|push image| Registry["Local Docker Registry"]
-    Jenkins -->|deploy| API["FastAPI Inference (ONNX/Sklearn)"]
-    Web["React Web UI"] -->|POST /predict & /feedback| API
-    API -->|metrics| Prom["Prometheus + Grafana"]
-    API -->|logs| Loki["Loki + Promtail"]
-    Evidently["Evidently Drift Job"] -->|trigger retrain| Jenkins
+    Dev["Developer"] -->|"git push"| Gitea["Gitea (Git Server)"]
+    Gitea -->|"webhook"| Jenkins["Jenkins CI/CD + CT"]
+    Jenkins -->|"pull & push data"| MinIO["MinIO (DVC & Artifacts)"]
+    Jenkins -->|"log runs & register"| MLflow["MLflow (Tracking & Registry)"]
+    Jenkins -->|"push image"| Registry["Local Docker Registry"]
+    Jenkins -->|"deploy"| API["FastAPI Inference (ONNX/Sklearn)"]
+    Web["React Web UI"] -->|"POST predict & feedback"| API
+    API -->|"metrics"| Prom["Prometheus + Grafana"]
+    API -->|"logs"| Loki["Loki + Promtail"]
+    Evidently["Evidently Drift Job"] -->|"trigger retrain"| Jenkins
 ```
 
 ---
@@ -33,7 +33,12 @@ visent/
 ├── docs/
 │   ├── roadmap.md              # Lộ trình chi tiết 13 module & bảng theo dõi tiến độ
 │   ├── journal.md              # Nhật ký học tập, ghi chú lỗi & bài học sau mỗi module
-│   ├── module-00-01-guide.md   # Hướng dẫn thực hành chi tiết Module 0 & Module 1
+│   ├── module-00-guide.md      # Hướng dẫn thực hành Module 0 (Môi trường, WSL2, GPU)
+│   ├── module-01-guide.md      # Hướng dẫn thực hành Module 1 (FastAPI, TF-IDF, Pytest)
+│   ├── module-02-guide.md      # Hướng dẫn thực hành Module 2 (Docker multi-stage, React, Nginx)
+│   ├── module-03-guide.md      # Hướng dẫn thực hành Module 3 (Jenkins CI, Ruff, Coverage Gate)
+│   ├── module-04-guide.md      # Hướng dẫn thực hành Module 4 (CD: Gitea, Registry, Webhook, Rollback)
+│   ├── module-05-guide.md      # Hướng dẫn thực hành Module 5 (DVC Pipeline, MinIO S3)
 │   ├── architecture.md         # Tài liệu kiến trúc hệ thống (cập nhật dần)
 │   └── runbook.md              # Cẩm nang xử lý sự cố (Module 11)
 ├── data/
@@ -64,7 +69,13 @@ uv run python scripts/doctor.py
 make doctor
 ```
 
-### 2. Xem hướng dẫn thực hành ngay
+### 2. Xem hướng dẫn thực hành theo từng Module
 - Đọc lộ trình tổng thể: [docs/roadmap.md](docs/roadmap.md)
-- Thực hành ngay Module 0 & Module 1: [docs/module-00-01-guide.md](docs/module-00-01-guide.md)
 - Ghi chép quá trình học: [docs/journal.md](docs/journal.md)
+- Hướng dẫn chi tiết các module đã hoàn thành:
+  - [Module 0 – Môi trường (`m0-done`)](docs/module-00-guide.md)
+  - [Module 1 – App ML tối thiểu (`m1-done`)](docs/module-01-guide.md)
+  - [Module 2 – Container hoá (`m2-done`)](docs/module-02-guide.md)
+  - [Module 3 – CI đầu tiên với Jenkins (`m3-done`)](docs/module-03-guide.md)
+  - [Module 4 – CD: Registry, Gitea, Webhook (`m4-done`)](docs/module-04-guide.md)
+  - [Module 5 – Version dữ liệu với DVC & MinIO (`m5-done`)](docs/module-05-guide.md)
