@@ -39,6 +39,7 @@ visent/
 │   ├── module-03-guide.md      # Hướng dẫn thực hành Module 3 (Jenkins CI, Ruff, Coverage Gate)
 │   ├── module-04-guide.md      # Hướng dẫn thực hành Module 4 (CD: Gitea, Registry, Webhook, Rollback)
 │   ├── module-05-guide.md      # Hướng dẫn thực hành Module 5 (DVC Pipeline, MinIO S3)
+│   ├── module-06-guide.md      # Hướng dẫn thực hành Module 6 (MLflow Tracking, Postgres, Artifacts)
 │   ├── architecture.md         # Tài liệu kiến trúc hệ thống (cập nhật dần)
 │   └── runbook.md              # Cẩm nang xử lý sự cố (Module 11)
 ├── data/
@@ -79,3 +80,4 @@ make doctor
   - [Module 3 – CI đầu tiên với Jenkins (`m3-done`)](docs/module-03-guide.md)
   - [Module 4 – CD: Registry, Gitea, Webhook (`m4-done`)](docs/module-04-guide.md)
   - [Module 5 – Version dữ liệu với DVC & MinIO (`m5-done`)](docs/module-05-guide.md)
+  - [Module 6 – Theo dõi thí nghiệm với MLflow (`m6-done`)](docs/module-06-guide.md)

@@ -36,12 +36,63 @@ services:
     networks:
       - visent-net
 
+  postgres:
+    image: postgres:16-alpine
+    container_name: visent-postgres
+    environment:
+      - POSTGRES_USER=mlflow
+      - POSTGRES_PASSWORD=mlflow_pass
+      - POSTGRES_DB=mlflow_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - visent-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mlflow -d mlflow_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  mlflow:
+    build:
+      context: .
+      dockerfile: Dockerfile.mlflow
+    image: visent-mlflow:0.6.0
+    container_name: visent-mlflow
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    environment:
+      - AWS_ACCESS_KEY_ID=minioadmin
+      - AWS_SECRET_ACCESS_KEY=minioadmin123
+      - MLFLOW_S3_ENDPOINT_URL=http://minio:9000
+      - MLFLOW_S3_IGNORE_TLS=true
+      - MLFLOW_SERVER_ALLOWED_HOSTS=*
+    command: >
+      mlflow server
+      --backend-store-uri postgresql+psycopg://mlflow:mlflow_pass@postgres:5432/mlflow_db
+      --artifacts-destination s3://visent-mlflow/artifacts
+      --serve-artifacts
+      --host 0.0.0.0
+      --port 5000
+    ports:
+      - "5001:5000"
+    networks:
+      - visent-net
+    restart: unless-stopped
+
 volumes:
   minio_data:
     name: visent_minio_data
+  postgres_data:
+    name: visent_postgres_data
 
 networks:
   visent-net:
     external: true
     name: visent-net
-

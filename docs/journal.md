@@ -119,12 +119,21 @@
 
 ---
 
-## Module 6 – Theo dõi thí nghiệm với MLflow – <ngày>
+## Module 6 – Theo dõi thí nghiệm với MLflow – 2026-11-14
 - **Học được:**
+  - Thiết kế hạ tầng MLflow Tracking Server tách biệt **Backend Store** (`postgres:16-alpine` lưu bảng `experiments`, `runs`, `params`, `metrics`, `tags`) và **Artifact Store** (`MinIO` bucket `visent-mlflow` lưu `model.joblib`, `confusion_matrix.json`) thông qua cơ chế `--serve-artifacts` (Artifact Proxy).
+  - Xây dựng `ml/src/tracking.py` giao tiếp với MLflow REST API 2.0, tích hợp vào `ml/src/models/train.py` kèm tính toán ma trận nhầm lẫn (`metrics/confusion_matrix.json`) và tự động trích xuất mã băm dữ liệu `dvc_data_md5` từ `dvc.lock`.
+  - Chạy loạt 9 thực nghiệm với `scripts/run_experiments.py` và trực quan hoá mối tương quan giữa `c_value`, `max_features`, `ngram_max` với độ chính xác bằng biểu đồ **Parallel Coordinates Plot** trên MLflow UI.
 - **Lỗi gặp phải & nguyên nhân:**
+  - Container `visent-mlflow` khởi động xong bị restart liên tục với lỗi `ModuleNotFoundError: No module named 'psycopg'`: Do MLflow 3.x + SQLAlchemy 2.x ưu tiên sử dụng driver `psycopg` (v3) khi gặp chuỗi kết nối `postgresql://`, trong khi image ban đầu chỉ cài `psycopg2-binary`. Khắc phục bằng cách cài thêm `"psycopg[binary]>=3.2.0"` vào `Dockerfile.mlflow` và chỉ định rõ `postgresql+psycopg://...`.
+  - Giao diện MLflow 3.18 mặc định mở ở chế độ `GenAI` (hiển thị `Traces`, `Prompts` trống): Chỉ cần chuyển công tắc `[ GenAI | Model training ]` ở góc trên cùng bên trái sang **Model training** để hiển thị đầy đủ bảng Runs và biểu đồ so sánh.
 - **Trả lời câu hỏi Tự kiểm tra:**
+  - *Vì sao cần log cả phiên bản dữ liệu (hash DVC `dvc_data_md5`) vào mỗi Run trên MLflow?* ->
+    1. **Truy vết & Kiểm soát chất lượng (Đúng như bạn nêu):** Giúp biết chính xác mô hình của Run đó được huấn luyện trên phiên bản dữ liệu nào. Khi chất lượng mô hình tăng hoặc giảm đột ngột giữa các lần chạy, ta phân biệt được ngay nguyên nhân là do đổi siêu tham số (`c_value`, `ngram_max`) hay do tập dữ liệu huấn luyện đã thay đổi.
+    2. **Đảm bảo tính tái lập 100% (Reproducibility Triad):** Một bộ siêu tham số chỉ cho ra đúng kết quả cũ khi chạy trên đúng phiên bản code (`git commit`), đúng hạt giống ngẫu nhiên (`random_state=42`) và đúng phiên bản dữ liệu (`dvc_data_md5`). Có mã MD5 trong MLflow Run, ta có thể đối chiếu ngược lại `dvc.lock` / MinIO để kéo đúng tập dữ liệu đó về tái tạo lại mô hình bất kỳ lúc nào.
 - **Điều còn chưa hiểu (hỏi lại sau):**
-- **Thời gian thực tế:**
+  - Sau khi chọn được Run tốt nhất trên MLflow Tracking, làm sao để tự động đăng ký mô hình đó vào **Model Registry**, kiểm định qua cổng chất lượng (Quality Gate), chuyển trạng thái `Staging` → `Production` và để FastAPI tự nạp mô hình Production mà không cần build lại Docker image (sẽ học ở Module 7).
+- **Thời gian thực tế:** 1.5 giờ
 
 ---
 

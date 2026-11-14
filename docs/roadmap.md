@@ -199,7 +199,7 @@ Bản này sắp xếp lại dự án trong `mlops-local-jenkins-spec.md` thành
 | 3 | [x] | [x] | [x] | [x] | [x] | `m3-done` | [module-03-guide.md](module-03-guide.md) |
 | 4 | [x] | [x] | [x] | [x] | [x] | `m4-done` | [module-04-guide.md](module-04-guide.md) |
 | 5 | [x] | [x] | [x] | [x] | [x] | `m5-done` | [module-05-guide.md](module-05-guide.md) |
-| 6 | [ ] | [ ] | [ ] | [ ] | [ ] | `m6-done` | *(Tự động tạo khi xong M6)* |
+| 6 | [x] | [x] | [x] | [x] | [x] | `m6-done` | [module-06-guide.md](module-06-guide.md) |
 | 7 | [ ] | [ ] | [ ] | [ ] | [ ] | `m7-done` | *(Tự động tạo khi xong M7)* |
 | 8 | [ ] | [ ] | [ ] | [ ] | [ ] | `m8-done` | *(Tự động tạo khi xong M8)* |
 | 9 | [ ] | [ ] | [ ] | [ ] | [ ] | `m9-done` | *(Tự động tạo khi xong M9)* |
