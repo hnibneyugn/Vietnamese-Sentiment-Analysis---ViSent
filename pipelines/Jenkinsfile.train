@@ -1,0 +1,133 @@
+pipeline {
+    agent any
+
+    parameters {
+        string(name: 'MLFLOW_TRACKING_URI', defaultValue: 'http://mlflow:5000', description: 'Địa chỉ MLflow Server nội bộ trên mạng visent-net')
+        string(name: 'MINIO_ENDPOINT', defaultValue: 'http://minio:9000', description: 'Địa chỉ MinIO S3 nội bộ cho DVC Pull')
+        string(name: 'MODEL_NAME', defaultValue: 'visent-sentiment', description: 'Tên Registered Model trên MLflow Registry')
+        string(name: 'MIN_F1_THRESHOLD', defaultValue: '0.65', description: 'Ngưỡng sàn Macro F1 tối thiểu để vượt qua Quality Gate')
+        string(name: 'MIN_DELTA', defaultValue: '0.0', description: 'Mức cải thiện F1 tối thiểu so với bản @production hiện tại')
+        booleanParam(name: 'AUTO_PROMOTE', defaultValue: true, description: 'Tự động gán alias @production và reload API sau khi Smoke Test @staging đạt')
+        string(name: 'API_RELOAD_URL', defaultValue: 'http://visent-api:8000/model/reload', description: 'Endpoint hot-reload của FastAPI trên mạng visent-net')
+    }
+
+    environment {
+        VENV_DIR = "${WORKSPACE}/.venv-train"
+        PYTHONPATH = "${WORKSPACE}"
+    }
+
+    stages {
+        stage('Checkout & Setup') {
+            steps {
+                sh '''
+                    echo "=== [CT Stage 1] Chuẩn bị mã nguồn & Môi trường huấn luyện ==="
+                    find backend ml scripts tests -type f -name "*.py" -exec chmod 644 {} +
+                    git rev-parse --short HEAD > .git_short_sha
+                    python3 -m venv ${VENV_DIR}
+                    ${VENV_DIR}/bin/pip install --upgrade pip
+                    ${VENV_DIR}/bin/pip install -r requirements.txt "dvc[s3]>=3.50.0"
+                '''
+            }
+        }
+
+        stage('DVC Pull') {
+            steps {
+                sh '''
+                    echo "=== [CT Stage 2] Kéo dữ liệu phiên bản hóa từ MinIO S3 qua DVC ==="
+                    S3_KEY="${MINIO_ACCESS_KEY:-minioadmin}"
+                    S3_SECRET="${MINIO_SECRET_KEY:-minioadmin123}"
+                    ${VENV_DIR}/bin/dvc remote modify --local minio endpointurl "${MINIO_ENDPOINT}"
+                    ${VENV_DIR}/bin/dvc remote modify --local minio access_key_id "${S3_KEY}"
+                    ${VENV_DIR}/bin/dvc remote modify --local minio secret_access_key "${S3_SECRET}"
+                    if ! AWS_ACCESS_KEY_ID="${S3_KEY}" AWS_SECRET_ACCESS_KEY="${S3_SECRET}" ${VENV_DIR}/bin/dvc pull -f data/raw/reviews_sample.csv.dvc; then
+                        echo "Cảnh báo: dvc pull từ xa chưa có bản lưu, thử đồng bộ từ workspace..."
+                        mkdir -p data/raw
+                        cp -n /workspace/visent/data/raw/reviews_sample.csv data/raw/ 2>/dev/null || true
+                    fi
+                '''
+            }
+        }
+
+        stage('Validate Data') {
+            steps {
+                sh '''
+                    echo "=== [CT Stage 3] Kiểm định chất lượng dữ liệu (Data Quality Gate) ==="
+                    ${VENV_DIR}/bin/python -m ml.src.data.validate --data-path data/raw/reviews_sample.csv
+                '''
+            }
+        }
+
+        stage('DVC Repro & MLflow Log') {
+            steps {
+                sh '''
+                    echo "=== [CT Stage 4] Chạy DVC Pipeline (prepare -> train -> evaluate) & Log MLflow ==="
+                    export PATH="${VENV_DIR}/bin:${PATH}"
+                    GIT_SHA=$(cat .git_short_sha)
+                    dvc repro -f
+                    python -m ml.src.models.train \
+                        --data-path data/processed/train.csv \
+                        --tracking-uri "${MLFLOW_TRACKING_URI}" \
+                        --run-name "ct_${GIT_SHA}_b${BUILD_NUMBER}" \
+                        --run-metadata-out metrics/train_run.json
+                '''
+            }
+        }
+
+        stage('Quality Gate & Promote') {
+            steps {
+                sh '''
+                    echo "=== [CT Stage 5] Đăng ký Model Registry, Quality Gate & Promote ==="
+                    PROMOTE_FLAGS=""
+                    if [ "${AUTO_PROMOTE}" != "true" ]; then
+                        PROMOTE_FLAGS="--no-promote"
+                    fi
+                    ${VENV_DIR}/bin/python -m scripts.promote_model \
+                        --tracking-uri "${MLFLOW_TRACKING_URI}" \
+                        --model-name "${MODEL_NAME}" \
+                        --run-metadata metrics/train_run.json \
+                        --min-f1 "${MIN_F1_THRESHOLD}" \
+                        --min-delta "${MIN_DELTA}" \
+                        --reload-url "${API_RELOAD_URL}" \
+                        ${PROMOTE_FLAGS}
+                '''
+            }
+        }
+
+        stage('Verify Live API') {
+            when {
+                expression { return params.AUTO_PROMOTE == true }
+            }
+            steps {
+                sh '''
+                    echo "=== [CT Stage 6] Kiểm tra FastAPI (/ready & /predict) đang phục vụ bản mới ==="
+                    ${VENV_DIR}/bin/python -c "
+import json, os, urllib.request
+
+base_url = os.environ['API_RELOAD_URL'].removesuffix('/model/reload')
+with urllib.request.urlopen(f'{base_url}/ready', timeout=5) as resp:
+    ready_data = json.loads(resp.read().decode('utf-8'))
+    print('API /ready:', ready_data)
+    assert resp.status == 200 and ready_data.get('ready') is True
+
+req = urllib.request.Request(
+    f'{base_url}/predict',
+    data=json.dumps({'text': 'Sản phẩm đóng gói rất cẩn thận, cực kỳ hài lòng!'}).encode('utf-8'),
+    headers={'Content-Type': 'application/json'},
+    method='POST',
+)
+with urllib.request.urlopen(req, timeout=5) as resp:
+    pred = json.loads(resp.read().decode('utf-8'))
+    print('API /predict:', pred)
+    assert resp.status == 200 and pred.get('label') == 'positive'
+"
+                '''
+            }
+        }
+    }
+
+    post {
+        always {
+            archiveArtifacts artifacts: 'metrics/*.json', allowEmptyArchive: true
+        }
+    }
+}

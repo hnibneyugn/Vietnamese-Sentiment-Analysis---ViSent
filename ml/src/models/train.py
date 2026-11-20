@@ -44,6 +44,7 @@ class TrainResult:
     test_accuracy: float = 0.0
     test_macro_f1: float = 0.0
     run_id: str | None = None
+    artifact_uri: str | None = None
 
 
 @dataclass(frozen=True)
@@ -176,6 +177,7 @@ def train_and_save(
     tracking_uri: str | None = None,
     experiment_name: str = DEFAULT_EXPERIMENT_NAME,
     run_name: str | None = None,
+    run_metadata_out: Path | None = None,
 ) -> TrainResult:
     """Huấn luyện mô hình, lưu joblib và ghi log thực nghiệm lên MLflow nếu có tracking_uri."""
     texts, labels = load_dataset(data_path)
@@ -215,11 +217,12 @@ def train_and_save(
     joblib.dump(pipeline, model_path)
     cm_file = save_confusion_matrix(cm_true, cm_pred, confusion_matrix_path)
 
+    dvc_hash = extract_dvc_data_hash()
     logged_run_id: str | None = None
+    logged_artifact_uri: str | None = None
     if tracking_uri:
         tracker = MlflowTracker(tracking_uri)
         exp_id = tracker.get_or_create_experiment(experiment_name)
-        dvc_hash = extract_dvc_data_hash()
         effective_run_name = (
             run_name
             if run_name
@@ -251,6 +254,30 @@ def train_and_save(
         tracker.log_artifact(run_info, model_path, "model.joblib")
         tracker.end_run(run_info.run_id, status="FINISHED")
         logged_run_id = run_info.run_id
+        logged_artifact_uri = run_info.artifact_uri
+
+    if run_metadata_out is not None:
+        metadata_payload: dict[str, object] = {
+            "run_id": logged_run_id,
+            "artifact_uri": logged_artifact_uri,
+            "dvc_data_md5": dvc_hash,
+            "train_accuracy": round(acc, 4),
+            "train_macro_f1": round(f1, 4),
+            "test_accuracy": round(test_acc, 4),
+            "test_macro_f1": round(test_f1, 4),
+            "num_samples": len(texts),
+            "params": {
+                "max_features": params.max_features,
+                "c_value": params.c_value,
+                "ngram_max": params.ngram_max,
+                "random_state": params.random_state,
+            },
+        }
+        run_metadata_out.parent.mkdir(parents=True, exist_ok=True)
+        run_metadata_out.write_text(
+            json.dumps(metadata_payload, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
 
     return TrainResult(
         model_path=model_path,
@@ -260,6 +287,7 @@ def train_and_save(
         test_accuracy=test_acc,
         test_macro_f1=test_f1,
         run_id=logged_run_id,
+        artifact_uri=logged_artifact_uri,
     )
 
 
@@ -295,6 +323,12 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Tên Run trên MLflow.",
     )
+    parser.add_argument(
+        "--run-metadata-out",
+        type=Path,
+        default=None,
+        help="Đường dẫn file JSON lưu metadata Run sau khi huấn luyện (dùng cho bước promote).",
+    )
     args = parser.parse_args(argv if argv is not None else [])
 
     resolved_data = args.data_path
@@ -311,6 +345,7 @@ def main(argv: list[str] | None = None) -> int:
         tracking_uri=args.tracking_uri,
         experiment_name=args.experiment_name,
         run_name=args.run_name,
+        run_metadata_out=args.run_metadata_out,
     )
     print("=" * 64)
     print("  VISENT MLOPS — HUẤN LUYỆN MODEL BASELINE")

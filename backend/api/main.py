@@ -1,8 +1,11 @@
-"""Ứng dụng FastAPI phục vụ dự đoán cảm xúc tiếng Việt (Module 1 & 2)."""
+"""Ứng dụng FastAPI phục vụ dự đoán cảm xúc tiếng Việt, hỗ trợ nạp model động từ MLflow Registry (Module 1, 2 & 7)."""
 
+import io
 import os
+import urllib.error
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, cast
 
@@ -13,10 +16,13 @@ from backend.api.schemas import (
     HealthResponse,
     PredictRequest,
     PredictResponse,
+    ReadyResponse,
+    ReloadResponse,
     SentimentLabel,
 )
 from ml.src.models.train import DEFAULT_MODEL_PATH
 from ml.src.preprocess import preprocess_text
+from ml.src.tracking import DEFAULT_MODEL_NAME, MlflowTracker
 
 
 class ProbabilisticClassifier(Protocol):
@@ -32,25 +38,134 @@ class ProbabilisticClassifier(Protocol):
         ...
 
 
+@dataclass(frozen=True)
+class ModelLoadResult:
+    """Kết quả quá trình nạp mô hình từ MLflow Registry hoặc file cục bộ."""
+
+    model: ProbabilisticClassifier | None
+    source: str
+    model_path: str
+    version: str | None = None
+    alias: str | None = None
+    error: str | None = None
+
+
+def _read_str_state(state: object, attr: str, default: str) -> str:
+    """Đọc thuộc tính chuỗi bắt buộc từ app.state một cách an toàn."""
+    val = getattr(state, attr, default)
+    return val if isinstance(val, str) else default
+
+
+def _read_optional_str_state(state: object, attr: str) -> str | None:
+    """Đọc thuộc tính chuỗi tùy chọn từ app.state một cách an toàn."""
+    val = getattr(state, attr, None)
+    return val if isinstance(val, str) else None
+
+
 def get_model_path() -> Path:
-    """Lấy đường dẫn file mô hình từ biến môi trường MODEL_PATH hoặc dùng mặc định."""
+    """Lấy đường dẫn file mô hình cục bộ từ biến môi trường MODEL_PATH hoặc mặc định."""
     env_path = os.getenv("MODEL_PATH", "").strip()
     return Path(env_path) if env_path else DEFAULT_MODEL_PATH
 
 
+def get_mlflow_config() -> tuple[str, str, str]:
+    """Đọc cấu hình MLflow Registry (tracking_uri, model_name, alias) từ biến môi trường."""
+    tracking_uri = os.getenv("MLFLOW_TRACKING_URI", "").strip()
+    model_name = os.getenv("MLFLOW_MODEL_NAME", "").strip() or DEFAULT_MODEL_NAME
+    raw_alias = (
+        os.getenv("MLFLOW_MODEL_ALIAS", "").strip()
+        or os.getenv("MLFLOW_MODEL_STAGE", "").strip()
+        or "production"
+    )
+    return tracking_uri, model_name, raw_alias.lower()
+
+
 def load_model_if_exists(model_path: Path) -> ProbabilisticClassifier | None:
-    """Nạp mô hình từ đĩa nếu tồn tại, trả về None nếu chưa có file."""
+    """Nạp mô hình từ đĩa cục bộ nếu tồn tại, trả về None nếu chưa có file."""
     if not model_path.exists():
         return None
     loaded = joblib.load(model_path)
     return cast(ProbabilisticClassifier, loaded)
 
 
-def initialize_app_state(application: FastAPI) -> None:
-    """Khởi tạo trạng thái ứng dụng: nạp đường dẫn và mô hình vào bộ nhớ."""
-    model_path = get_model_path()
-    application.state.model_path = model_path
-    application.state.model = load_model_if_exists(model_path)
+def load_model_from_mlflow(
+    tracking_uri: str,
+    model_name: str,
+    alias: str,
+) -> ModelLoadResult:
+    """Nạp mô hình trực tiếp từ MLflow Model Registry theo alias mà không qua đĩa cục bộ."""
+    descriptor = f"models:/{model_name}@{alias}"
+    try:
+        tracker = MlflowTracker(tracking_uri)
+        mv = tracker.get_model_version_by_alias(model_name, alias)
+        if mv is None:
+            return ModelLoadResult(
+                model=None,
+                source="mlflow",
+                model_path=descriptor,
+                version=None,
+                alias=alias,
+                error=f"Không tìm thấy mô hình '{model_name}' với alias '@{alias}' trên MLflow Registry.",
+            )
+
+        raw_bytes = tracker.download_artifact_bytes(
+            mv.source, fallback_artifact_path="model.joblib"
+        )
+        loaded = cast(ProbabilisticClassifier, joblib.load(io.BytesIO(raw_bytes)))
+        return ModelLoadResult(
+            model=loaded,
+            source="mlflow",
+            model_path=descriptor,
+            version=mv.version,
+            alias=alias,
+            error=None,
+        )
+    except (RuntimeError, ValueError, OSError, urllib.error.URLError) as exc:
+        return ModelLoadResult(
+            model=None,
+            source="mlflow",
+            model_path=descriptor,
+            version=None,
+            alias=alias,
+            error=f"Lỗi khi nạp mô hình từ MLflow Registry ({descriptor}): {exc}",
+        )
+
+
+def initialize_app_state(application: FastAPI) -> ModelLoadResult:
+    """Khởi tạo trạng thái ứng dụng: ưu tiên MLflow Registry nếu có MLFLOW_TRACKING_URI."""
+    tracking_uri, model_name, alias = get_mlflow_config()
+    if tracking_uri:
+        result = load_model_from_mlflow(tracking_uri, model_name, alias)
+        application.state.model = result.model
+        application.state.model_path = Path(result.model_path)
+        application.state.model_source = result.source
+        application.state.model_version = result.version
+        application.state.model_alias = result.alias
+        application.state.model_error = result.error
+        return result
+
+    local_path = get_model_path()
+    local_model = load_model_if_exists(local_path)
+    error_msg = (
+        None
+        if local_model is not None
+        else f"Không tìm thấy file mô hình cục bộ tại: {local_path}"
+    )
+    result = ModelLoadResult(
+        model=local_model,
+        source="local",
+        model_path=str(local_path),
+        version=None,
+        alias=None,
+        error=error_msg,
+    )
+    application.state.model = result.model
+    application.state.model_path = local_path
+    application.state.model_source = result.source
+    application.state.model_version = result.version
+    application.state.model_alias = result.alias
+    application.state.model_error = result.error
+    return result
 
 
 @asynccontextmanager
@@ -63,33 +178,87 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(
     title="ViSent MLOps API",
-    description="API phân tích cảm xúc bình luận tiếng Việt (TF-IDF + Logistic Regression).",
-    version="0.2.0",
+    description="API phân tích cảm xúc bình luận tiếng Việt (TF-IDF + Logistic Regression & MLflow Registry).",
+    version="0.7.0",
     lifespan=lifespan,
 )
 
 
 @app.get("/health", response_model=HealthResponse, tags=["System"])
 def health_check(request: Request) -> HealthResponse:
-    """Kiểm tra trạng thái hoạt động của API và tình trạng nạp mô hình."""
-    model: ProbabilisticClassifier | None = getattr(request.app.state, "model", None)
-    model_path: Path = getattr(request.app.state, "model_path", get_model_path())
+    """Kiểm tra tình trạng sống (liveness) của API và siêu dữ liệu mô hình đang nạp."""
+    state = request.app.state
+    model: ProbabilisticClassifier | None = getattr(state, "model", None)
+    model_path_obj: object = getattr(state, "model_path", get_model_path())
+    model_source = _read_str_state(state, "model_source", "local")
+    model_version = _read_optional_str_state(state, "model_version")
+    model_alias = _read_optional_str_state(state, "model_alias")
+    model_error = _read_optional_str_state(state, "model_error")
     is_loaded = model is not None
     return HealthResponse(
         status="ok" if is_loaded else "degraded",
         model_loaded=is_loaded,
-        model_path=str(model_path),
+        model_path=str(model_path_obj),
+        model_source=model_source,
+        model_version=model_version,
+        model_alias=model_alias,
+        model_error=model_error,
+    )
+
+
+@app.get("/ready", response_model=ReadyResponse, tags=["System"])
+def readiness_check(request: Request) -> ReadyResponse:
+    """Kiểm tra mức độ sẵn sàng phục vụ (readiness): trả HTTP 503 nếu chưa nạp được mô hình."""
+    state = request.app.state
+    model: ProbabilisticClassifier | None = getattr(state, "model", None)
+    model_source = _read_str_state(state, "model_source", "local")
+    model_version = _read_optional_str_state(state, "model_version")
+    model_alias = _read_optional_str_state(state, "model_alias")
+    model_error = _read_optional_str_state(state, "model_error")
+
+    if model is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=model_error or "Mô hình chưa sẵn sàng để phục vụ.",
+        )
+
+    return ReadyResponse(
+        ready=True,
+        model_source=model_source,
+        model_version=model_version,
+        model_alias=model_alias,
+        detail="Mô hình đã nạp xong và sẵn sàng xử lý yêu cầu.",
+    )
+
+
+@app.post("/model/reload", response_model=ReloadResponse, tags=["System"])
+def reload_model(request: Request) -> ReloadResponse:
+    """Nạp nóng lại mô hình từ MLflow Model Registry (hoặc file cục bộ) không cần khởi động lại container."""
+    res = initialize_app_state(request.app)
+    if res.model is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=res.error or "Không thể nạp lại mô hình mới.",
+        )
+
+    return ReloadResponse(
+        reloaded=True,
+        model_source=res.source,
+        model_version=res.version,
+        model_alias=res.alias,
+        detail=f"Đã nạp lại mô hình thành công từ nguồn '{res.source}'.",
     )
 
 
 @app.post("/predict", response_model=PredictResponse, tags=["Inference"])
 def predict_sentiment(payload: PredictRequest, request: Request) -> PredictResponse:
     """Nhận văn bản tiếng Việt, tiền xử lý và trả về nhãn cảm xúc kèm độ tin cậy."""
-    model: ProbabilisticClassifier | None = getattr(request.app.state, "model", None)
+    state = request.app.state
+    model: ProbabilisticClassifier | None = getattr(state, "model", None)
     if model is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Mô hình chưa được nạp. Vui lòng huấn luyện mô hình trước (`make train`).",
+            detail="Mô hình chưa được nạp. Vui lòng huấn luyện hoặc đăng ký mô hình trên MLflow Registry.",
         )
 
     cleaned_text = preprocess_text(payload.text)
@@ -99,5 +268,10 @@ def predict_sentiment(payload: PredictRequest, request: Request) -> PredictRespo
     best_idx = max(range(len(probabilities)), key=lambda idx: float(probabilities[idx]))
     best_label = cast(SentimentLabel, str(classes[best_idx]))
     best_confidence = round(float(probabilities[best_idx]), 4)
+    model_version = _read_optional_str_state(state, "model_version")
 
-    return PredictResponse(label=best_label, confidence=best_confidence)
+    return PredictResponse(
+        label=best_label,
+        confidence=best_confidence,
+        model_version=model_version,
+    )

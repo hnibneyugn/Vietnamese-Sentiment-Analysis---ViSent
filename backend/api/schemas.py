@@ -46,11 +46,39 @@ class PredictResponse(BaseModel):
         le=1.0,
         description="Độ tin cậy (xác suất cao nhất) của dự đoán trong khoảng [0.0, 1.0].",
     )
+    model_version: str | None = Field(
+        default=None,
+        description="Phiên bản mô hình trong Model Registry đang phục vụ dự đoán.",
+    )
 
 
 class HealthResponse(BaseModel):
-    """Schema phản hồi trạng thái sức khoẻ của dịch vụ API."""
+    """Schema phản hồi trạng thái sức khoẻ (liveness) của dịch vụ API."""
 
     status: Literal["ok", "degraded"]
     model_loaded: bool
     model_path: str
+    model_source: str = "local"
+    model_version: str | None = None
+    model_alias: str | None = None
+    model_error: str | None = None
+
+
+class ReadyResponse(BaseModel):
+    """Schema phản hồi mức độ sẵn sàng nhận traffic (readiness) của dịch vụ API."""
+
+    ready: bool
+    model_source: str
+    model_version: str | None = None
+    model_alias: str | None = None
+    detail: str
+
+
+class ReloadResponse(BaseModel):
+    """Schema phản hồi kết quả nạp nóng lại mô hình từ Model Registry hoặc đĩa cục bộ."""
+
+    reloaded: bool
+    model_source: str
+    model_version: str | None = None
+    model_alias: str | None = None
+    detail: str

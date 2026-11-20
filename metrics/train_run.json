@@ -1,0 +1,16 @@
+{
+  "run_id": "a926aba17f1a4677a3e8a5d7436f858e",
+  "artifact_uri": "mlflow-artifacts:/1/a926aba17f1a4677a3e8a5d7436f858e/artifacts",
+  "dvc_data_md5": "c5bbe29ea1f37bcf5d24394a2f96f29c",
+  "train_accuracy": 1.0,
+  "train_macro_f1": 1.0,
+  "test_accuracy": 1.0,
+  "test_macro_f1": 1.0,
+  "num_samples": 90,
+  "params": {
+    "max_features": 5000,
+    "c_value": 1.0,
+    "ngram_max": 2,
+    "random_state": 42
+  }
+}

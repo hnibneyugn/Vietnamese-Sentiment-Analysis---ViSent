@@ -7,6 +7,9 @@ services:
     container_name: visent-api
     environment:
       - MODEL_PATH=/app/models/model.joblib
+      - MLFLOW_TRACKING_URI=${MLFLOW_TRACKING_URI:-http://mlflow:5000}
+      - MLFLOW_MODEL_NAME=${MLFLOW_MODEL_NAME:-visent-sentiment}
+      - MLFLOW_MODEL_ALIAS=${MLFLOW_MODEL_ALIAS:-production}
     volumes:
       - visent_models:/app/models:ro
     ports:

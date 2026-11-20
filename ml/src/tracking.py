@@ -1,4 +1,4 @@
-"""Mô-đun tích hợp MLflow Tracking qua REST API chuẩn 2.0 và Artifact Proxy (Module 6)."""
+"""Mô-đun tích hợp MLflow Tracking & Model Registry qua REST API chuẩn 2.0 và Artifact Proxy (Module 6 & 7)."""
 
 import json
 import time
@@ -12,6 +12,7 @@ from typing import cast
 import yaml
 
 DEFAULT_EXPERIMENT_NAME = "visent-sentiment"
+DEFAULT_MODEL_NAME = "visent-sentiment"
 DEFAULT_DVC_LOCK_PATH = Path("dvc.lock")
 DEFAULT_RAW_DVC_PATH = Path("data/raw/reviews_sample.csv.dvc")
 
@@ -24,6 +25,36 @@ class MlflowRunInfo:
     run_id: str
     run_name: str
     artifact_uri: str
+
+
+@dataclass(frozen=True)
+class RegisteredModelVersion:
+    """Thông tin một phiên bản mô hình đã đăng ký trong MLflow Model Registry."""
+
+    name: str
+    version: str
+    run_id: str
+    source: str
+    status: str = "READY"
+    aliases: tuple[str, ...] = ()
+
+
+def _parse_model_version(raw: dict[str, object]) -> RegisteredModelVersion:
+    """Chuyển đổi dict phản hồi model_version từ MLflow thành RegisteredModelVersion."""
+    raw_aliases = raw.get("aliases", [])
+    aliases_tuple = (
+        tuple(str(item) for item in raw_aliases)
+        if isinstance(raw_aliases, list)
+        else ()
+    )
+    return RegisteredModelVersion(
+        name=str(raw.get("name", "")),
+        version=str(raw.get("version", "")),
+        run_id=str(raw.get("run_id", "")),
+        source=str(raw.get("source", "")),
+        status=str(raw.get("status", "READY")),
+        aliases=aliases_tuple,
+    )
 
 
 def extract_dvc_data_hash(
@@ -63,7 +94,7 @@ def extract_dvc_data_hash(
 
 
 class MlflowTracker:
-    """Client giao tiếp với MLflow Tracking Server qua REST API 2.0 và Artifact Proxy."""
+    """Client giao tiếp với MLflow Tracking & Model Registry qua REST API 2.0."""
 
     def __init__(self, tracking_uri: str) -> None:
         """Khởi tạo tracker với địa chỉ MLflow Server (ví dụ: http://localhost:5001)."""
@@ -254,3 +285,159 @@ class MlflowTracker:
                 "end_time": int(time.time() * 1000),
             },
         )
+
+    def get_run_metrics(self, run_id: str) -> dict[str, float]:
+        """Lấy toàn bộ chỉ số metrics (khóa -> giá trị thực) của một Run trên MLflow."""
+        encoded_run = urllib.parse.quote(run_id, safe="")
+        res = self._request_json(
+            "GET",
+            f"/api/2.0/mlflow/runs/get?run_id={encoded_run}",
+        )
+        run_obj = res.get("run")
+        if not isinstance(run_obj, dict):
+            return {}
+        data_obj = run_obj.get("data")
+        if not isinstance(data_obj, dict):
+            return {}
+        raw_metrics = data_obj.get("metrics")
+        if not isinstance(raw_metrics, list):
+            return {}
+
+        metrics: dict[str, float] = {}
+        for item in raw_metrics:
+            if isinstance(item, dict) and "key" in item and "value" in item:
+                raw_val = item["value"]
+                if isinstance(raw_val, int | float | str):
+                    metrics[str(item["key"])] = float(raw_val)
+        return metrics
+
+    def get_or_create_registered_model(
+        self, model_name: str = DEFAULT_MODEL_NAME
+    ) -> str:
+        """Lấy tên Registered Model hoặc tạo mới nếu chưa tồn tại trong Model Registry."""
+        encoded_name = urllib.parse.quote(model_name, safe="")
+        try:
+            res = self._request_json(
+                "GET",
+                f"/api/2.0/mlflow/registered-models/get?name={encoded_name}",
+            )
+            rm = res.get("registered_model")
+            if isinstance(rm, dict) and "name" in rm:
+                return str(rm["name"])
+        except RuntimeError as exc:
+            if "(404)" not in str(exc) and "RESOURCE_DOES_NOT_EXIST" not in str(exc):
+                raise
+
+        create_res = self._request_json(
+            "POST",
+            "/api/2.0/mlflow/registered-models/create",
+            {"name": model_name},
+        )
+        created = create_res.get("registered_model")
+        if isinstance(created, dict) and "name" in created:
+            return str(created["name"])
+        return model_name
+
+    def register_model_version(
+        self,
+        model_name: str,
+        run_id: str,
+        source: str,
+        tags: dict[str, str] | None = None,
+        description: str | None = None,
+    ) -> RegisteredModelVersion:
+        """Đăng ký một phiên bản mô hình mới vào MLflow Model Registry từ một Run."""
+        self.get_or_create_registered_model(model_name)
+        payload: dict[str, object] = {
+            "name": model_name,
+            "source": source,
+            "run_id": run_id,
+        }
+        if tags:
+            payload["tags"] = [
+                {"key": str(k), "value": str(v)} for k, v in tags.items()
+            ]
+        if description:
+            payload["description"] = description
+
+        res = self._request_json(
+            "POST",
+            "/api/2.0/mlflow/model-versions/create",
+            payload,
+        )
+        mv_obj = cast(dict[str, object], res.get("model_version", {}))
+        return _parse_model_version(mv_obj)
+
+    def set_model_alias(self, model_name: str, alias: str, version: str) -> None:
+        """Gán alias (ví dụ: staging, production) trỏ tới một phiên bản mô hình."""
+        clean_alias = alias.strip().lower()
+        if not clean_alias:
+            raise ValueError("Tên alias không được rỗng.")
+        self._request_json(
+            "POST",
+            "/api/2.0/mlflow/registered-models/alias",
+            {
+                "name": model_name,
+                "alias": clean_alias,
+                "version": str(version),
+            },
+        )
+
+    def get_model_version_by_alias(
+        self, model_name: str, alias: str
+    ) -> RegisteredModelVersion | None:
+        """Tra cứu phiên bản mô hình đang giữ alias chỉ định (trả None nếu chưa có)."""
+        clean_alias = alias.strip().lower()
+        if not clean_alias:
+            raise ValueError("Tên alias không được rỗng.")
+        encoded_name = urllib.parse.quote(model_name, safe="")
+        encoded_alias = urllib.parse.quote(clean_alias, safe="")
+        try:
+            res = self._request_json(
+                "GET",
+                f"/api/2.0/mlflow/registered-models/alias?name={encoded_name}&alias={encoded_alias}",
+            )
+            mv_obj = res.get("model_version")
+            if isinstance(mv_obj, dict):
+                return _parse_model_version(mv_obj)
+            return None
+        except RuntimeError as exc:
+            err_text = str(exc)
+            if (
+                "(404)" in err_text
+                or "RESOURCE_DOES_NOT_EXIST" in err_text
+                or "not found" in err_text.lower()
+            ):
+                return None
+            raise
+
+    def download_artifact_bytes(
+        self,
+        artifact_source: str,
+        fallback_artifact_path: str = "model.joblib",
+    ) -> bytes:
+        """Tải nội dung nhị phân của artifact qua MLflow Artifact Proxy."""
+        cleaned = artifact_source.strip()
+        if cleaned.startswith("mlflow-artifacts:/"):
+            rel = cleaned.removeprefix("mlflow-artifacts:/").strip("/")
+        elif "://" in cleaned and "/artifacts/" in cleaned:
+            rel = cleaned.split("/artifacts/", 1)[1].strip("/")
+        else:
+            rel = cleaned.strip("/")
+
+        if not rel:
+            raise ValueError("Đường dẫn artifact nguồn không được rỗng.")
+
+        if rel == "artifacts" or rel.endswith("/artifacts"):
+            rel = f"{rel}/{fallback_artifact_path.lstrip('/')}"
+
+        download_url = f"{self.tracking_uri}/api/2.0/mlflow-artifacts/artifacts/{rel}"
+        req = urllib.request.Request(url=download_url, method="GET")
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                return bytes(resp.read())
+        except urllib.error.HTTPError as exc:
+            error_body = exc.read().decode("utf-8", errors="replace")
+            raise RuntimeError(
+                f"Lỗi tải xuống artifact ({exc.code}) từ {download_url}: {error_body}"
+            ) from exc

@@ -34,8 +34,9 @@ def test_prepare_and_evaluate_pipeline(
         test_out_path=test_out,
         params_path=params_file,
     )
-    assert n_train == 24
-    assert n_test == 6
+    assert n_train >= 24
+    assert n_test >= 6
+    assert n_test / (n_train + n_test) == pytest.approx(0.2, abs=0.05)
     assert train_out.exists()
     assert test_out.exists()
 
@@ -44,7 +45,7 @@ def test_prepare_and_evaluate_pipeline(
         model_path=model_out,
         params_path=params_file,
     )
-    assert train_res.num_samples == 24
+    assert train_res.num_samples == n_train
     assert model_out.exists()
 
     metrics = evaluate_model(
@@ -52,7 +53,7 @@ def test_prepare_and_evaluate_pipeline(
         test_csv_path=test_out,
         metrics_out_path=metrics_out,
     )
-    assert metrics["test_samples"] == 6
+    assert metrics["test_samples"] == n_test
     assert 0.0 <= float(metrics["test_accuracy"]) <= 1.0
     assert metrics_out.exists()
 
