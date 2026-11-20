@@ -137,12 +137,27 @@
 
 ---
 
-## Module 7 – Pipeline huấn luyện tự động + Model Registry – <ngày>
+## Module 7 – Pipeline huấn luyện tự động + Model Registry – 2026-11-20
 - **Học được:**
+  - Thiết kế pipeline **Continuous Training (CT)** (`pipelines/Jenkinsfile.train`) gồm 6 giai đoạn tự động: kéo dữ liệu DVC từ MinIO → kiểm định chất lượng dữ liệu (`ml/src/data/validate.py`) → tái huấn luyện (`dvc repro`) và log MLflow → đánh giá **Quality Gate** (`scripts/promote_model.py`) → đưa lên `@staging` chạy Smoke Test → gán alias `@production` và gọi `POST /model/reload` để API cập nhật nóng.
+  - Quản lý vòng đời mô hình trong MLflow 3.x qua **Registered Model Aliases** (`@staging`, `@production`) và nâng cấp FastAPI (`backend/api/main.py`) nạp model động qua HTTP Artifact Proxy, phân biệt `/health` (Liveness `200 degraded`) với `/ready` (Readiness `503 Service Unavailable`).
+  - Mở rộng tập dữ liệu [data/raw/reviews_sample.csv](file:///d:/test%20claude/New%20folder/mlops%20practice/data/raw/reviews_sample.csv) từ 30 lên 90 mẫu cân bằng (30 mẫu/lớp) giúp điểm đánh giá trung thực trên tập test nhảy từ `0.2667` lên `0.8857` (`accuracy = 0.8889`).
 - **Lỗi gặp phải & nguyên nhân:**
+  - *MLflow 3.18 trả HTTP 400 `INVALID_PARAMETER_VALUE` khi alias chưa tồn tại:* Khi Registered Model đã có nhưng chưa gán alias `staging`, REST API trả `400` kèm `"not found"` thay vì `404`. Khắc phục bằng cách bắt thêm `"not found"` trong `MlflowTracker.get_model_version_by_alias()`.
+  - *Jenkins Build #1 để rỗng biến `parameters {}`:* Lần chạy đầu tiên của job mới tạo chỉ đăng ký định nghĩa tham số nên `${MIN_F1_THRESHOLD}` bị rỗng khiến `promote_model.py` lỗi parse `float`. Khắc phục bằng fallback POSIX shell `${VAR:-default}` trong `pipelines/Jenkinsfile.train`.
+  - *Hiện tượng Data Leakage tạo mốc `1.0000` ảo:* Bản train thử trên đủ 90 mẫu bị lẫn tập test nên đạt `F1=1.0000`, khiến Quality Gate từ chối bản Version 3 trung thực (`F1=0.8857 < 1.0000`, `exit code 2`) đúng như thiết kế. Đã promote thủ công Version 3 làm chuẩn `@production`, sau đó Jenkins tự động lên Version 4 xanh đủ 6/6 stage và API tự chuyển sang Version 4 không cần `docker build`.
 - **Trả lời câu hỏi Tự kiểm tra:**
+  - *Vì sao nên tách vòng đời mô hình (Model Lifecycle) khỏi vòng đời mã nguồn (Code Lifecycle)?* ->
+    - *(Đúng như bạn nêu)* Hai thành phần này có cách phát triển, kiểm thử, triển khai và quản lý phiên bản hoàn toàn khác nhau: **Code** thay đổi theo tính năng phần mềm, được quản lý bằng Git + kiểm thử bằng `ruff`/`pytest` + đóng gói vào Docker Image; còn **Model** thay đổi liên tục theo dữ liệu mới/siêu tham số, được quản lý bằng DVC + MLflow Registry và kiểm thử bằng Quality Gate + tập test thực tế. Tách riêng giúp nâng cấp hoặc rollback mô hình trong vài giây mà không phải rebuild lại Docker image của API.
+  - *Ngoài F1, Quality Gate thực tế nên dựa thêm trên những chỉ số/tiêu chí nào?* ->
+    1. **Độ trễ suy luận (Inference Latency p95/p99):** Chặn mô hình quá chậm vượt SLA.
+    2. **Per-class Recall/Precision & Slice Metrics:** Tránh tình trạng F1 trung bình cao nhưng riêng lớp quan trọng (ví dụ `negative` khiếu nại) lại bị tụt Recall.
+    3. **Smoke Test hành vi & tổng xác suất:** Đảm bảo artifact không hỏng và các mẫu chuẩn (Golden Cases) dự đoán đúng.
+    4. **Kích thước model & RAM/VRAM:** Đảm bảo nạp nóng không gây tràn bộ nhớ container.
+    5. **Độ hiệu chỉnh xác suất (Calibration / Log-loss) & Phân bố nhãn dự đoán.**
 - **Điều còn chưa hiểu (hỏi lại sau):**
-- **Thời gian thực tế:**
+  - Cách thay thế mô hình baseline TF-IDF + Logistic Regression hiện tại bằng mô hình ngôn ngữ sâu **PhoBERT** chạy trên GPU RTX 4060, xuất sang định dạng **ONNX** tối ưu tốc độ mà vẫn cắm trơn tru vào cùng pipeline CT và Model Registry ở Module 7 (sẽ học ở Module 8).
+- **Thời gian thực tế:** 2.0 giờ
 
 ---
 
