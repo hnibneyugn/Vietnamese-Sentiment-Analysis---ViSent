@@ -34,9 +34,10 @@ pipeline {
             steps {
                 sh '''
                     echo "=== [CT Stage 2] Kéo dữ liệu phiên bản hóa từ MinIO S3 qua DVC ==="
+                    MINIO_URL="${MINIO_ENDPOINT:-http://minio:9000}"
                     S3_KEY="${MINIO_ACCESS_KEY:-minioadmin}"
                     S3_SECRET="${MINIO_SECRET_KEY:-minioadmin123}"
-                    ${VENV_DIR}/bin/dvc remote modify --local minio endpointurl "${MINIO_ENDPOINT}"
+                    ${VENV_DIR}/bin/dvc remote modify --local minio endpointurl "${MINIO_URL}"
                     ${VENV_DIR}/bin/dvc remote modify --local minio access_key_id "${S3_KEY}"
                     ${VENV_DIR}/bin/dvc remote modify --local minio secret_access_key "${S3_SECRET}"
                     if ! AWS_ACCESS_KEY_ID="${S3_KEY}" AWS_SECRET_ACCESS_KEY="${S3_SECRET}" ${VENV_DIR}/bin/dvc pull -f data/raw/reviews_sample.csv.dvc; then
@@ -62,11 +63,12 @@ pipeline {
                 sh '''
                     echo "=== [CT Stage 4] Chạy DVC Pipeline (prepare -> train -> evaluate) & Log MLflow ==="
                     export PATH="${VENV_DIR}/bin:${PATH}"
+                    MLFLOW_URI="${MLFLOW_TRACKING_URI:-http://mlflow:5000}"
                     GIT_SHA=$(cat .git_short_sha)
                     dvc repro -f
                     python -m ml.src.models.train \
                         --data-path data/processed/train.csv \
-                        --tracking-uri "${MLFLOW_TRACKING_URI}" \
+                        --tracking-uri "${MLFLOW_URI}" \
                         --run-name "ct_${GIT_SHA}_b${BUILD_NUMBER}" \
                         --run-metadata-out metrics/train_run.json
                 '''
@@ -77,17 +79,24 @@ pipeline {
             steps {
                 sh '''
                     echo "=== [CT Stage 5] Đăng ký Model Registry, Quality Gate & Promote ==="
+                    MLFLOW_URI="${MLFLOW_TRACKING_URI:-http://mlflow:5000}"
+                    REG_MODEL="${MODEL_NAME:-visent-sentiment}"
+                    MIN_F1="${MIN_F1_THRESHOLD:-0.65}"
+                    DELTA="${MIN_DELTA:-0.0}"
+                    RELOAD_URL="${API_RELOAD_URL:-http://visent-api:8000/model/reload}"
+                    DO_PROMOTE="${AUTO_PROMOTE:-true}"
+
                     PROMOTE_FLAGS=""
-                    if [ "${AUTO_PROMOTE}" != "true" ]; then
+                    if [ "${DO_PROMOTE}" != "true" ]; then
                         PROMOTE_FLAGS="--no-promote"
                     fi
                     ${VENV_DIR}/bin/python -m scripts.promote_model \
-                        --tracking-uri "${MLFLOW_TRACKING_URI}" \
-                        --model-name "${MODEL_NAME}" \
+                        --tracking-uri "${MLFLOW_URI}" \
+                        --model-name "${REG_MODEL}" \
                         --run-metadata metrics/train_run.json \
-                        --min-f1 "${MIN_F1_THRESHOLD}" \
-                        --min-delta "${MIN_DELTA}" \
-                        --reload-url "${API_RELOAD_URL}" \
+                        --min-f1 "${MIN_F1}" \
+                        --min-delta "${DELTA}" \
+                        --reload-url "${RELOAD_URL}" \
                         ${PROMOTE_FLAGS}
                 '''
             }
@@ -95,7 +104,7 @@ pipeline {
 
         stage('Verify Live API') {
             when {
-                expression { return params.AUTO_PROMOTE == true }
+                expression { return params.AUTO_PROMOTE != false }
             }
             steps {
                 sh '''
@@ -103,7 +112,8 @@ pipeline {
                     ${VENV_DIR}/bin/python -c "
 import json, os, urllib.request
 
-base_url = os.environ['API_RELOAD_URL'].removesuffix('/model/reload')
+reload_url = os.environ.get('API_RELOAD_URL') or 'http://visent-api:8000/model/reload'
+base_url = reload_url.removesuffix('/model/reload')
 with urllib.request.urlopen(f'{base_url}/ready', timeout=5) as resp:
     ready_data = json.loads(resp.read().decode('utf-8'))
     print('API /ready:', ready_data)
