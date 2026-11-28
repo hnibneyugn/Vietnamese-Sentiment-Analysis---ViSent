@@ -9,7 +9,9 @@ FROM pytorch/pytorch:2.5.1-cuda12.4-cudnn9-runtime
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
-    DEBIAN_FRONTEND=noninteractive
+    DEBIAN_FRONTEND=noninteractive \
+    LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8
 
 # Cài Java 17 (chạy Jenkins agent.jar), git và curl
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -23,9 +25,10 @@ COPY --from=jenkins-agent /usr/share/jenkins/agent.jar /usr/share/jenkins/agent.
 
 WORKDIR /home/jenkins/agent
 
-# Cài các thư viện Transformers, ONNX, DVC cho tác vụ huấn luyện GPU
+# Gỡ bỏ torchvision/torchaudio tránh xung đột ABI với transformers và cài thư viện NLP + GPU
 COPY requirements.gpu.txt /tmp/requirements.gpu.txt
-RUN pip install --upgrade pip \
+RUN pip uninstall -y torchvision torchaudio || true \
+    && pip install --upgrade pip \
     && pip install -r /tmp/requirements.gpu.txt \
     && rm -f /tmp/requirements.gpu.txt
 
