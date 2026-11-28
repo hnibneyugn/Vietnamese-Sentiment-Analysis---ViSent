@@ -8,3 +8,15 @@ train:
   ngram_max: 2
   random_state: 42
 
+phobert:
+  model_name: vinai/phobert-base-v2
+  max_len: 128
+  batch_size: 8
+  grad_accum_steps: 4
+  epochs: 5
+  learning_rate: 0.00002
+  weight_decay: 0.01
+  fp16: true
+  random_state: 42
+  onnx_opset: 17
+

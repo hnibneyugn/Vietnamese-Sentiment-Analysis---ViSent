@@ -14,6 +14,7 @@ from typing import Protocol, cast
 
 import joblib
 
+from ml.src.models.onnx_runtime import is_zip_artifact, load_classifier_from_bytes
 from ml.src.preprocess import preprocess_text
 from ml.src.tracking import (
     DEFAULT_MODEL_NAME,
@@ -118,13 +119,21 @@ def evaluate_quality_gate(
     )
 
 
-def smoke_test_model_bytes(model_bytes: bytes, max_latency_ms: float = 500.0) -> float:
-    """Nạp mô hình từ bytes trong bộ nhớ và chạy Smoke Test kiểm tra suy luận + độ trễ."""
+def smoke_test_model_bytes(
+    model_bytes: bytes,
+    max_latency_ms: float = 500.0,
+    source_hint: str = "model.joblib",
+) -> float:
+    """Nạp mô hình từ bytes trong bộ nhớ (joblib hoặc ONNX ZIP) và chạy Smoke Test suy luận + độ trễ."""
+    loaded: _SmokeClassifier
     try:
-        loaded = cast(_SmokeClassifier, joblib.load(io.BytesIO(model_bytes)))
+        if is_zip_artifact(model_bytes, source_hint):
+            loaded = load_classifier_from_bytes(model_bytes, source_hint=source_hint)
+        else:
+            loaded = cast(_SmokeClassifier, joblib.load(io.BytesIO(model_bytes)))
     except Exception as exc:
         raise RuntimeError(
-            f"Không thể giải mã artifact mô hình bằng joblib: {exc}"
+            f"Không thể giải mã artifact mô hình từ Registry: {exc}"
         ) from exc
 
     samples = [
@@ -195,6 +204,7 @@ def register_and_promote(
     auto_promote_production: bool = True,
     api_reload_url: str | None = None,
     strict_reload: bool = False,
+    artifact_filename: str = "model.joblib",
 ) -> tuple[RegisteredModelVersion, GateEvaluation, bool]:
     """Đăng ký version mới, kiểm tra Quality Gate, Smoke Test @staging và Promote @production."""
     tracker = MlflowTracker(tracking_uri)
@@ -218,7 +228,8 @@ def register_and_promote(
     )
 
     # 3. Đăng ký phiên bản mới vào Model Registry (vẫn lưu lại dấu vết nếu bị reject)
-    model_source = f"{artifact_uri.rstrip('/')}/model.joblib"
+    clean_artifact_name = artifact_filename.strip("/") or "model.joblib"
+    model_source = f"{artifact_uri.rstrip('/')}/{clean_artifact_name}"
     mv = tracker.register_model_version(
         model_name=model_name,
         run_id=run_id,
@@ -241,9 +252,9 @@ def register_and_promote(
     staging_mv = tracker.get_model_version_by_alias(model_name, "staging")
     source_to_test = staging_mv.source if staging_mv is not None else mv.source
     model_bytes = tracker.download_artifact_bytes(
-        source_to_test, fallback_artifact_path="model.joblib"
+        source_to_test, fallback_artifact_path=clean_artifact_name
     )
-    latency_ms = smoke_test_model_bytes(model_bytes)
+    latency_ms = smoke_test_model_bytes(model_bytes, source_hint=source_to_test)
     print(
         f"[STAGING SMOKE TEST OK] Version {mv.version} vượt qua kiểm thử suy luận (latency={latency_ms}ms)."
     )
@@ -346,6 +357,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Artifact URI gốc của Run trên MLflow.",
     )
     parser.add_argument(
+        "--artifact-filename",
+        type=str,
+        default=None,
+        help="Tên file artifact mô hình trong Run (ví dụ: model.joblib hoặc phobert_onnx.zip).",
+    )
+    parser.add_argument(
         "--test-f1", type=float, default=None, help="Điểm test_macro_f1 của ứng viên."
     )
     parser.add_argument(
@@ -410,6 +427,7 @@ def main(argv: list[str] | None = None) -> int:
 
     run_id = args.run_id
     artifact_uri = args.artifact_uri
+    artifact_filename = args.artifact_filename
     candidate_f1 = args.test_f1
     candidate_acc = args.test_accuracy
     dvc_md5 = args.dvc_md5
@@ -426,6 +444,8 @@ def main(argv: list[str] | None = None) -> int:
         artifact_uri = artifact_uri or (
             str(meta["artifact_uri"]) if meta.get("artifact_uri") else None
         )
+        if artifact_filename is None and meta.get("artifact_filename"):
+            artifact_filename = str(meta["artifact_filename"])
         if candidate_f1 is None and meta.get("test_macro_f1") is not None:
             candidate_f1 = float(cast(float | int | str, meta["test_macro_f1"]))
         if candidate_acc is None and meta.get("test_accuracy") is not None:
@@ -453,6 +473,7 @@ def main(argv: list[str] | None = None) -> int:
         auto_promote_production=not args.no_promote,
         api_reload_url=args.reload_url,
         strict_reload=args.strict_reload,
+        artifact_filename=artifact_filename or "model.joblib",
     )
     return 0 if gate.passed else 2
 

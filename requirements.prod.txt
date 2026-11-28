@@ -1,7 +1,12 @@
-# Thư viện runtime tối giản cho container API (Module 2 & 7)
+# Thư viện runtime tối giản cho container API (Module 2, 7 & 8 - không chứa PyTorch)
 fastapi>=0.115.0
 uvicorn[standard]>=0.32.0
 pydantic>=2.9.0
 scikit-learn>=1.5.0
 joblib>=1.4.0
 pyyaml>=6.0.0
+onnxruntime>=1.19.0
+numpy>=1.26.0
+transformers>=4.44.0
+sentencepiece>=0.2.0
+protobuf>=4.25.0

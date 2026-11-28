@@ -1,0 +1,38 @@
+services:
+  jenkins-gpu-agent:
+    build:
+      context: .
+      dockerfile: Dockerfile.gpu-agent
+    image: visent-jenkins-gpu:0.8.0
+    container_name: visent-jenkins-gpu
+    environment:
+      - JENKINS_URL=http://visent-jenkins:8080
+      - JENKINS_AGENT_NAME=gpu-agent
+      - JENKINS_SECRET=${JENKINS_AGENT_SECRET}
+      - HF_HOME=/root/.cache/huggingface
+    volumes:
+      - hf_cache:/root/.cache/huggingface
+      - jenkins_gpu_work:/home/jenkins/agent
+      - ./:/workspace/visent:ro
+    networks:
+      - visent-net
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    restart: unless-stopped
+
+volumes:
+  hf_cache:
+    name: visent_hf_cache
+  jenkins_gpu_work:
+    name: visent_jenkins_gpu_work
+
+networks:
+  visent-net:
+    external: true
+    name: visent-net
+

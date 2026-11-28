@@ -1,0 +1,37 @@
+# =====================================================================
+# Jenkins Inbound Agent có hỗ trợ GPU NVIDIA (CUDA 12.4 + PyTorch 2.5)
+# Dùng cho job huấn luyện PhoBERT + xuất ONNX (Module 8)
+# =====================================================================
+FROM jenkins/inbound-agent:latest-jdk17 AS jenkins-agent
+
+FROM pytorch/pytorch:2.5.1-cuda12.4-cudnn9-runtime
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    DEBIAN_FRONTEND=noninteractive
+
+# Cài Java 17 (chạy Jenkins agent.jar), git và curl
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    openjdk-17-jre-headless \
+    git \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# Sao chép agent.jar chính chủ từ image jenkins/inbound-agent
+COPY --from=jenkins-agent /usr/share/jenkins/agent.jar /usr/share/jenkins/agent.jar
+
+WORKDIR /home/jenkins/agent
+
+# Cài các thư viện Transformers, ONNX, DVC cho tác vụ huấn luyện GPU
+COPY requirements.gpu.txt /tmp/requirements.gpu.txt
+RUN pip install --upgrade pip \
+    && pip install -r /tmp/requirements.gpu.txt \
+    && rm -f /tmp/requirements.gpu.txt
+
+ENV JENKINS_URL="http://visent-jenkins:8080" \
+    JENKINS_AGENT_NAME="gpu-agent" \
+    JENKINS_AGENT_WORKDIR="/home/jenkins/agent"
+
+ENTRYPOINT ["sh", "-c", "exec java -jar /usr/share/jenkins/agent.jar -url ${JENKINS_URL} -secret ${JENKINS_SECRET} -name ${JENKINS_AGENT_NAME} -workDir ${JENKINS_AGENT_WORKDIR}"]
+

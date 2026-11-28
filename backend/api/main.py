@@ -1,6 +1,5 @@
 """Ứng dụng FastAPI phục vụ dự đoán cảm xúc tiếng Việt, hỗ trợ nạp model động từ MLflow Registry (Module 1, 2 & 7)."""
 
-import io
 import os
 import urllib.error
 from collections.abc import AsyncIterator
@@ -20,6 +19,7 @@ from backend.api.schemas import (
     ReloadResponse,
     SentimentLabel,
 )
+from ml.src.models.onnx_runtime import load_classifier_from_bytes
 from ml.src.models.train import DEFAULT_MODEL_PATH
 from ml.src.preprocess import preprocess_text
 from ml.src.tracking import DEFAULT_MODEL_NAME, MlflowTracker
@@ -81,9 +81,13 @@ def get_mlflow_config() -> tuple[str, str, str]:
 
 
 def load_model_if_exists(model_path: Path) -> ProbabilisticClassifier | None:
-    """Nạp mô hình từ đĩa cục bộ nếu tồn tại, trả về None nếu chưa có file."""
+    """Nạp mô hình từ đĩa cục bộ (hỗ trợ joblib và gói ONNX ZIP), trả về None nếu chưa có file."""
     if not model_path.exists():
         return None
+    if model_path.suffix.lower() == ".zip":
+        return load_classifier_from_bytes(
+            model_path.read_bytes(), source_hint=model_path.name
+        )
     loaded = joblib.load(model_path)
     return cast(ProbabilisticClassifier, loaded)
 
@@ -111,7 +115,7 @@ def load_model_from_mlflow(
         raw_bytes = tracker.download_artifact_bytes(
             mv.source, fallback_artifact_path="model.joblib"
         )
-        loaded = cast(ProbabilisticClassifier, joblib.load(io.BytesIO(raw_bytes)))
+        loaded = load_classifier_from_bytes(raw_bytes, source_hint=mv.source)
         return ModelLoadResult(
             model=loaded,
             source="mlflow",
@@ -178,8 +182,8 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(
     title="ViSent MLOps API",
-    description="API phân tích cảm xúc bình luận tiếng Việt (TF-IDF + Logistic Regression & MLflow Registry).",
-    version="0.7.0",
+    description="API phân tích cảm xúc bình luận tiếng Việt (TF-IDF / PhoBERT ONNX & MLflow Registry).",
+    version="0.8.0",
     lifespan=lifespan,
 )
 

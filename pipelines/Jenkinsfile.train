@@ -1,7 +1,8 @@
 pipeline {
-    agent any
+    agent { label 'gpu' }
 
     parameters {
+        choice(name: 'MODEL_BACKEND', choices: ['phobert', 'baseline'], description: 'Chọn kiến trúc mô hình (PhoBERT GPU/ONNX hoặc Baseline TF-IDF)')
         string(name: 'MLFLOW_TRACKING_URI', defaultValue: 'http://mlflow:5000', description: 'Địa chỉ MLflow Server nội bộ trên mạng visent-net')
         string(name: 'MINIO_ENDPOINT', defaultValue: 'http://minio:9000', description: 'Địa chỉ MinIO S3 nội bộ cho DVC Pull')
         string(name: 'MODEL_NAME', defaultValue: 'visent-sentiment', description: 'Tên Registered Model trên MLflow Registry')
@@ -20,12 +21,19 @@ pipeline {
         stage('Checkout & Setup') {
             steps {
                 sh '''
-                    echo "=== [CT Stage 1] Chuẩn bị mã nguồn & Môi trường huấn luyện ==="
+                    echo "=== [CT Stage 1] Chuẩn bị mã nguồn & Môi trường huấn luyện trên GPU Agent ==="
                     find backend ml scripts tests -type f -name "*.py" -exec chmod 644 {} +
                     git rev-parse --short HEAD > .git_short_sha
-                    python3 -m venv ${VENV_DIR}
-                    ${VENV_DIR}/bin/pip install --upgrade pip
-                    ${VENV_DIR}/bin/pip install -r requirements.txt "dvc[s3]>=3.50.0"
+                    if python3 -c "import torch, transformers, onnxruntime, dvc" 2>/dev/null; then
+                        echo "Phát hiện sẵn môi trường GPU (PyTorch + Transformers + ONNX + DVC)."
+                        mkdir -p "${VENV_DIR}/bin"
+                        ln -sf "$(which python3)" "${VENV_DIR}/bin/python"
+                        ln -sf "$(which dvc)" "${VENV_DIR}/bin/dvc"
+                    else
+                        python3 -m venv "${VENV_DIR}"
+                        "${VENV_DIR}/bin/pip" install --upgrade pip
+                        "${VENV_DIR}/bin/pip" install -r requirements.txt "dvc[s3]>=3.50.0"
+                    fi
                 '''
             }
         }
@@ -61,16 +69,27 @@ pipeline {
         stage('DVC Repro & MLflow Log') {
             steps {
                 sh '''
-                    echo "=== [CT Stage 4] Chạy DVC Pipeline (prepare -> train -> evaluate) & Log MLflow ==="
+                    echo "=== [CT Stage 4] Chạy DVC Pipeline, Fine-tune & Log MLflow ==="
                     export PATH="${VENV_DIR}/bin:${PATH}"
                     MLFLOW_URI="${MLFLOW_TRACKING_URI:-http://mlflow:5000}"
+                    BACKEND="${MODEL_BACKEND:-phobert}"
                     GIT_SHA=$(cat .git_short_sha)
-                    dvc repro -f
-                    python -m ml.src.models.train \
-                        --data-path data/processed/train.csv \
-                        --tracking-uri "${MLFLOW_URI}" \
-                        --run-name "ct_${GIT_SHA}_b${BUILD_NUMBER}" \
-                        --run-metadata-out metrics/train_run.json
+                    if [ "${BACKEND}" = "phobert" ]; then
+                        dvc repro -f prepare
+                        python -m ml.src.models.train_phobert \
+                            --data-path data/processed/train.csv \
+                            --test-path data/processed/test.csv \
+                            --tracking-uri "${MLFLOW_URI}" \
+                            --run-name "ct_phobert_${GIT_SHA}_b${BUILD_NUMBER}" \
+                            --run-metadata-out metrics/train_run.json
+                    else
+                        dvc repro -f
+                        python -m ml.src.models.train \
+                            --data-path data/processed/train.csv \
+                            --tracking-uri "${MLFLOW_URI}" \
+                            --run-name "ct_${GIT_SHA}_b${BUILD_NUMBER}" \
+                            --run-metadata-out metrics/train_run.json
+                    fi
                 '''
             }
         }

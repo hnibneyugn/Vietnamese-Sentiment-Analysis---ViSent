@@ -1,0 +1,10 @@
+{
+  "model_type": "phobert-onnx",
+  "labels": [
+    "negative",
+    "neutral",
+    "positive"
+  ],
+  "max_length": 128,
+  "opset_version": 17
+}
