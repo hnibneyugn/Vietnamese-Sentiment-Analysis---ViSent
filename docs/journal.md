@@ -161,12 +161,29 @@
 
 ---
 
-## Module 8 – Nâng cấp lên PhoBERT + ONNX + GPU – <ngày>
+## Module 8 – Nâng cấp lên PhoBERT + ONNX + GPU – 2026-11-28
 - **Học được:**
+  - Thiết kế quy trình fine-tune **PhoBERT (`vinai/phobert-base-v2`)** tối ưu vừa gọn trong **8GB VRAM** của RTX 4060 Laptop GPU bằng **`fp16` (`torch.amp.autocast` + `GradScaler`)**, **`batch_size = 8` + `grad_accum_steps = 4`** (`effective_batch = 32`), và **`max_len = 128`**.
+  - Dựng **Jenkins GPU Inbound Agent** (`Dockerfile.gpu-agent`, `docker-compose.gpu.yml`) gắn nhãn `gpu` chạy `pytorch:2.5.1-cuda12.4-cudnn9-runtime` tách biệt khỏi Jenkins Controller CPU, cắm thẳng vào cùng pipeline CT `pipelines/Jenkinsfile.train` ở Module 7.
+  - Xuất mô hình PyTorch sang **ONNX (`model.onnx`)** đóng gói thành `phobert_onnx.zip` và nâng cấp `visent-api` chỉ dùng **ONNX Runtime (`onnxruntime`)** nhẹ nhàng, tương thích ngược cả `model.joblib` lẫn `phobert_onnx.zip`.
+  - Số đo "Phá thử" thực tế trên **RTX 4060 Laptop GPU**:
+    - Ngưỡng Peak VRAM (`max_len=128`, `fp16`): `bs=8` (`1,119 MB`) → `bs=64` (`3,883 MB`) → `bs=128` (`7,038 MB`, sát trần 8GB vật lý) → `bs=256` (`13,367 MB`, vượt 8GB vật lý phải mượn Shared GPU Memory của Windows WDDM).
+    - Tốc độ suy luận: **ONNX Runtime CPU (`45.82 ms` / `31.60 ms`) nhanh gấp `2.73x` PyTorch CPU (`124.86 ms`)** với sai số xác suất `max_prob_diff = 0.0` (khớp nhãn 100%).
 - **Lỗi gặp phải & nguyên nhân:**
+  - *Lỗi `RuntimeError: operator torchvision::nms does not exist`:* Khi cài `transformers 5.x` lên base image `pytorch:2.5.1`, `transformers/image_utils.py` kéo `torchvision` không tương thích ABI. Khắc phục bằng cách ghim `transformers>=4.44.0,<5.0.0` và gỡ `torchvision`/`torchaudio` không sử dụng trong `Dockerfile.gpu-agent`.
+  - *Lỗi `ModuleNotFoundError: No module named 'onnxscript'`:* Bản PyTorch mới bật mặc định `dynamo=True` ở `torch.onnx.export()`. Khắc phục bằng cách tự động truyền `dynamo=False` trong `ml/src/models/export_onnx.py` (kèm tăng timeout upload/download artifact lên `300s` cho gói `phobert_onnx.zip` ~450MB và `epochs=15`, `lr=5e-5` để hội tụ tốt).
+  - *Lỗi hiển thị ký tự tiếng Việt trong Jenkins console:* Khắc phục bằng `LANG=C.UTF-8` và `LC_ALL=C.UTF-8` trong `Dockerfile.gpu-agent`.
 - **Trả lời câu hỏi Tự kiểm tra:**
+  - *Vì sao serving thường dùng ONNX thay vì PyTorch nguyên bản?* ->
+    1. **Image siêu nhẹ & giảm bề mặt bảo mật:** Container serving chỉ cần `onnxruntime` (~50MB) thay vì mang cả PyTorch (~2.5GB+).
+    2. **Nhanh hơn nhờ tối ưu đồ thị tĩnh:** ONNX gộp phép toán (*Operator Fusion*, *Constant Folding*) và bỏ hoàn toàn bộ máy `autograd`, giúp chạy CPU nhanh gấp ~2.73x PyTorch CPU mà vẫn giữ nguyên độ chính xác (`max_prob_diff = 0.0`).
+    3. **Độc lập framework & đa ngôn ngữ:** Dễ dàng chạy từ Python, C++, Go, Rust hoặc đẩy sang TensorRT/Edge.
+  - *Đánh đổi giữa độ chính xác và độ trễ/tài nguyên khi nâng cấp lên PhoBERT là gì?* ->
+    - **Được:** Hiểu ngữ cảnh tiếng Việt hai chiều sâu sắc hơn hẳn TF-IDF.
+    - **Mất:** Artifact nặng lên hàng nghìn lần (~30KB → ~450MB), cần GPU để fine-tune, độ trễ suy luận trên CPU cao hơn (`~31–45 ms` vs `<5 ms` của TF-IDF), và với request đơn lẻ (`batch=1`) không nên dùng GPU trực tiếp vì chi phí khởi tạo/truyền PCIe (`488.38 ms` cold-start) còn chậm hơn ONNX CPU.
 - **Điều còn chưa hiểu (hỏi lại sau):**
-- **Thời gian thực tế:**
+  - Cách gắn các bộ đo trực tiếp vào FastAPI (`/metrics`) để theo dõi lưu lượng RPS, độ trễ `p95`, tỉ lệ lỗi và gom toàn bộ log tập trung bằng **Prometheus + Grafana + Loki + k6** (sẽ học ở Module 9).
+- **Thời gian thực tế:** 2.5 giờ
 
 ---
 
