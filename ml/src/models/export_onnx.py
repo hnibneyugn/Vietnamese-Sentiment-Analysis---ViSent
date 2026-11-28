@@ -2,6 +2,7 @@
 
 import argparse
 import importlib
+import inspect
 import json
 import sys
 import time
@@ -189,19 +190,25 @@ def export_phobert_to_onnx(
         return_tensors="pt",
     )
 
-    torch.onnx.export(
-        pt_model,
-        (dummy_inputs["input_ids"], dummy_inputs["attention_mask"]),
-        str(onnx_file),
-        input_names=["input_ids", "attention_mask"],
-        output_names=["logits"],
-        dynamic_axes={
+    export_kwargs: dict[str, object] = {
+        "input_names": ["input_ids", "attention_mask"],
+        "output_names": ["logits"],
+        "dynamic_axes": {
             "input_ids": {0: "batch_size", 1: "sequence_length"},
             "attention_mask": {0: "batch_size", 1: "sequence_length"},
             "logits": {0: "batch_size"},
         },
-        opset_version=opset_version,
-        do_constant_folding=True,
+        "opset_version": opset_version,
+        "do_constant_folding": True,
+    }
+    if "dynamo" in inspect.signature(torch.onnx.export).parameters:
+        export_kwargs["dynamo"] = False
+
+    torch.onnx.export(
+        pt_model,
+        (dummy_inputs["input_ids"], dummy_inputs["attention_mask"]),
+        str(onnx_file),
+        **export_kwargs,
     )
 
     auto_tokenizer.save_pretrained(str(onnx_out_dir))

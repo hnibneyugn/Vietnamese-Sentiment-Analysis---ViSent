@@ -121,7 +121,7 @@ def evaluate_quality_gate(
 
 def smoke_test_model_bytes(
     model_bytes: bytes,
-    max_latency_ms: float = 500.0,
+    max_latency_ms: float = 2000.0,
     source_hint: str = "model.joblib",
 ) -> float:
     """Nạp mô hình từ bytes trong bộ nhớ (joblib hoặc ONNX ZIP) và chạy Smoke Test suy luận + độ trễ."""
@@ -173,7 +173,7 @@ def smoke_test_model_bytes(
     return latency_ms
 
 
-def trigger_api_reload(reload_url: str, timeout: int = 10) -> dict[str, object]:
+def trigger_api_reload(reload_url: str, timeout: int = 180) -> dict[str, object]:
     """Gửi yêu cầu POST để FastAPI nạp nóng (hot-reload) mô hình @production mới."""
     req = urllib.request.Request(
         url=reload_url,

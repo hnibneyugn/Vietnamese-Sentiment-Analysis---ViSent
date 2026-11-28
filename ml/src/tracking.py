@@ -266,7 +266,7 @@ class MlflowTracker:
             method="PUT",
         )
         try:
-            with urllib.request.urlopen(req, timeout=30) as resp:
+            with urllib.request.urlopen(req, timeout=300) as resp:
                 resp.read()
         except urllib.error.HTTPError as exc:
             error_body = exc.read().decode("utf-8", errors="replace")
@@ -434,7 +434,7 @@ class MlflowTracker:
         download_url = f"{self.tracking_uri}/api/2.0/mlflow-artifacts/artifacts/{rel}"
         req = urllib.request.Request(url=download_url, method="GET")
         try:
-            with urllib.request.urlopen(req, timeout=30) as resp:
+            with urllib.request.urlopen(req, timeout=300) as resp:
                 return bytes(resp.read())
         except urllib.error.HTTPError as exc:
             error_body = exc.read().decode("utf-8", errors="replace")
