@@ -187,12 +187,21 @@
 
 ---
 
-## Module 9 – Giám sát – <ngày>
+## Module 9 – Giám sát – 2026-11-29
 - **Học được:**
+  - Phân biệt rõ **Metrics** (Prometheus đo tổng hợp theo chuỗi thời gian, bắn Alert), **Logs** (Promtail → Loki lưu sự kiện JSON từng request để điều tra lỗi) và **Traces** (dùng `X-Request-ID` nối xuyên request từ client tới log).
+  - Bốn tín hiệu vàng (**Traffic**, **Latency**, **Errors**, **Saturation**) cùng 2 chỉ số riêng cho ML (`visent_predictions_total` theo nhãn và `visent_prediction_confidence_bucket`).
+  - Tự triển khai chuẩn **Prometheus 0.0.4** (`backend/api/observability.py`), `observability_middleware` (tự động bỏ qua `/metrics`), volume log chung `visent_logs` và dựng stack **Prometheus + Alert Rules + Loki + Promtail + Grafana** (`http://localhost:3001`) tự động provision datasource & dashboard 6 panel.
+  - Chạy kịch bản tải **`k6`**, xem biểu đồ nhảy số thời gian thực, truy vết đích danh `X-Request-ID: visent-trace-999` trên Loki, và chạy Chaos Testing (`CHAOS_SLEEP_MS=650`, `CHAOS_ERROR_RATE=0.3`) để kích hoạt cảnh báo `VisentHighErrorRate` và `VisentHighLatencyP95`.
 - **Lỗi gặp phải & nguyên nhân:**
+  - Lỗi `bad_data: invalid parameter "query": 1:20: parse error: unexpected character: '|'` trong Grafana Explore: Do dropdown nguồn dữ liệu đang để mặc định ở **`Prometheus`** thay vì chuyển sang **`Loki`** trước khi chạy câu truy vấn LogQL `{job="visent-api"} |= "visent-trace-999"`.
+  - Chủ động ánh xạ Grafana sang cổng **`3001:3000`** để không bị trùng cổng `3000` đang cấp cho Gitea (Module 4).
 - **Trả lời câu hỏi Tự kiểm tra:**
+  - *Vì sao dùng phân vị `p95` / `p99` thay vì trung bình (Average)?* ->
+    - *(Đúng như bạn trả lời)* Giá trị trung bình dễ tạo ra "con số đẹp" gây ảo tưởng hệ thống đang chạy tốt dù thực tế có một nhóm request bị giật lag rất nặng (*Tail Latency*). Đo **`p95` / `p99`** giúp quan sát chính xác ngưỡng trải nghiệm của 95%–99% người dùng và phát hiện sớm các điểm nghẽn / chậm trễ bị số trung bình che khuất.
 - **Điều còn chưa hiểu (hỏi lại sau):**
-- **Thời gian thực tế:**
+  - Cách phát hiện dữ liệu ngoài thực tế bị sai lệch so với dữ liệu huấn luyện (**Data Drift / Prediction Drift**) bằng **Evidently**, thu thập phản hồi đúng/sai từ giao diện React và tự động gọi Jenkins để **Retrain** qua Quality Gate (sẽ học ở Module 10).
+- **Thời gian thực tế:** 1.5 giờ
 
 ---
 

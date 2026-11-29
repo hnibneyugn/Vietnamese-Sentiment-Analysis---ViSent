@@ -1,16 +1,25 @@
 """Ứng dụng FastAPI phục vụ dự đoán cảm xúc tiếng Việt, hỗ trợ nạp model động từ MLflow Registry (Module 1, 2 & 7)."""
 
 import os
+import time
 import urllib.error
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, cast
 
 import joblib
-from fastapi import FastAPI, HTTPException, Request, status
+from fastapi import FastAPI, HTTPException, Request, Response, status
+from fastapi.responses import PlainTextResponse
 
+from backend.api.observability import (
+    PROMETHEUS_CONTENT_TYPE,
+    apply_chaos_if_configured,
+    generate_request_id,
+    log_request_event,
+    metrics_store,
+)
 from backend.api.schemas import (
     HealthResponse,
     PredictRequest,
@@ -146,6 +155,7 @@ def initialize_app_state(application: FastAPI) -> ModelLoadResult:
         application.state.model_version = result.version
         application.state.model_alias = result.alias
         application.state.model_error = result.error
+        metrics_store.set_model_loaded(result.model is not None)
         return result
 
     local_path = get_model_path()
@@ -169,6 +179,7 @@ def initialize_app_state(application: FastAPI) -> ModelLoadResult:
     application.state.model_version = result.version
     application.state.model_alias = result.alias
     application.state.model_error = result.error
+    metrics_store.set_model_loaded(result.model is not None)
     return result
 
 
@@ -178,14 +189,72 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     initialize_app_state(application)
     yield
     application.state.model = None
+    metrics_store.set_model_loaded(False)
 
 
 app = FastAPI(
     title="ViSent MLOps API",
-    description="API phân tích cảm xúc bình luận tiếng Việt (TF-IDF / PhoBERT ONNX & MLflow Registry).",
-    version="0.8.0",
+    description="API phân tích cảm xúc bình luận tiếng Việt (TF-IDF / PhoBERT ONNX, MLflow Registry & Prometheus).",
+    version="0.9.0",
     lifespan=lifespan,
 )
+
+
+@app.middleware("http")
+async def observability_middleware(
+    request: Request,
+    call_next: Callable[[Request], Awaitable[Response]],
+) -> Response:
+    """Middleware thu thập metrics Prometheus, ghi log JSON có cấu trúc và gắn X-Request-ID."""
+    path = request.url.path
+    if path == "/metrics":
+        return await call_next(request)
+
+    request_id = generate_request_id(request.headers.get("x-request-id"))
+    request.state.request_id = request_id
+    metrics_store.inc_in_progress()
+    start_time = time.perf_counter()
+    status_code = 500
+    error_msg: str | None = None
+    try:
+        response = await call_next(request)
+        status_code = response.status_code
+        response.headers["X-Request-ID"] = request_id
+        return response
+    except Exception as exc:
+        error_msg = str(exc)
+        raise
+    finally:
+        duration_s = time.perf_counter() - start_time
+        metrics_store.dec_in_progress()
+        metrics_store.record_http_request(
+            method=request.method,
+            path=path,
+            status_code=status_code,
+            duration_seconds=duration_s,
+        )
+        raw_conf = getattr(request.state, "pred_confidence", None)
+        pred_conf = raw_conf if isinstance(raw_conf, float) else None
+        log_request_event(
+            request_id=request_id,
+            method=request.method,
+            path=path,
+            status_code=status_code,
+            latency_ms=duration_s * 1000.0,
+            label=_read_optional_str_state(request.state, "pred_label"),
+            confidence=pred_conf,
+            model_version=_read_optional_str_state(request.state, "pred_model_version"),
+            error=error_msg,
+        )
+
+
+@app.get("/metrics", tags=["Observability"])
+def metrics_endpoint() -> PlainTextResponse:
+    """Xuất toàn bộ chỉ số giám sát theo chuẩn văn bản Prometheus 0.0.4."""
+    return PlainTextResponse(
+        content=metrics_store.render_prometheus(),
+        media_type=PROMETHEUS_CONTENT_TYPE,
+    )
 
 
 @app.get("/health", response_model=HealthResponse, tags=["System"])
@@ -265,6 +334,8 @@ def predict_sentiment(payload: PredictRequest, request: Request) -> PredictRespo
             detail="Mô hình chưa được nạp. Vui lòng huấn luyện hoặc đăng ký mô hình trên MLflow Registry.",
         )
 
+    apply_chaos_if_configured()
+
     cleaned_text = preprocess_text(payload.text)
     probabilities = model.predict_proba([cleaned_text])[0]
     classes = list(model.classes_)
@@ -273,6 +344,17 @@ def predict_sentiment(payload: PredictRequest, request: Request) -> PredictRespo
     best_label = cast(SentimentLabel, str(classes[best_idx]))
     best_confidence = round(float(probabilities[best_idx]), 4)
     model_version = _read_optional_str_state(state, "model_version")
+
+    metrics_store.record_prediction(
+        label=best_label,
+        confidence=best_confidence,
+        model_version=model_version or "local",
+    )
+    state_obj = getattr(request, "state", None)
+    if state_obj is not None:
+        state_obj.pred_label = best_label
+        state_obj.pred_confidence = best_confidence
+        state_obj.pred_model_version = model_version or "local"
 
     return PredictResponse(
         label=best_label,

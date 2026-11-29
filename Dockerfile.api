@@ -29,8 +29,8 @@ WORKDIR /app
 
 RUN groupadd --gid 10001 appgroup \
     && useradd --uid 10001 --gid appgroup --shell /bin/false --create-home appuser \
-    && mkdir -p /app/models \
-    && chown -R appuser:appgroup /app
+    && mkdir -p /app/models /var/log/visent \
+    && chown -R appuser:appgroup /app /var/log/visent
 
 COPY --from=builder /opt/venv /opt/venv
 

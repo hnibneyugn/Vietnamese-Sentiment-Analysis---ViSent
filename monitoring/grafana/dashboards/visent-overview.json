@@ -1,0 +1,139 @@
+{
+  "id": null,
+  "uid": "visent-api-overview",
+  "title": "ViSent MLOps — API & Model Observability",
+  "tags": ["visent", "mlops", "prometheus", "loki"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5s",
+  "time": { "from": "now-15m", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Lưu lượng Request (RPS - Traffic)",
+      "datasource": { "type": "prometheus", "uid": "visent-prometheus" },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 0 },
+      "fieldConfig": {
+        "defaults": { "unit": "reqps" },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(visent_http_requests_total[1m])) by (path)",
+          "legendFormat": "{{path}}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Độ trễ /predict: p50 vs p95 vs p99 (Latency)",
+      "datasource": { "type": "prometheus", "uid": "visent-prometheus" },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 0 },
+      "fieldConfig": {
+        "defaults": { "unit": "s" },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.50, sum(rate(visent_http_request_duration_seconds_bucket{path=\"/predict\"}[1m])) by (le))",
+          "legendFormat": "p50"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum(rate(visent_http_request_duration_seconds_bucket{path=\"/predict\"}[1m])) by (le))",
+          "legendFormat": "p95"
+        },
+        {
+          "refId": "C",
+          "expr": "histogram_quantile(0.99, sum(rate(visent_http_request_duration_seconds_bucket{path=\"/predict\"}[1m])) by (le))",
+          "legendFormat": "p99"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Tỉ lệ lỗi 5xx (% - Errors)",
+      "datasource": { "type": "prometheus", "uid": "visent-prometheus" },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 0 },
+      "fieldConfig": {
+        "defaults": { "unit": "percentunit", "min": 0, "max": 1 },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(visent_http_requests_total{status=~\"5..\"}[1m])) / clamp_min(sum(rate(visent_http_requests_total[1m])), 1e-9)",
+          "legendFormat": "5xx Error Rate"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Phân bố nhãn dự đoán theo giây (Model Output)",
+      "datasource": { "type": "prometheus", "uid": "visent-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "fieldConfig": {
+        "defaults": { "unit": "reqps" },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(visent_predictions_total[1m])) by (label)",
+          "legendFormat": "{{label}}"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Độ tin cậy dự đoán p50 / p95 (Confidence)",
+      "datasource": { "type": "prometheus", "uid": "visent-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "fieldConfig": {
+        "defaults": { "min": 0, "max": 1 },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.50, sum(rate(visent_prediction_confidence_bucket[1m])) by (le))",
+          "legendFormat": "Confidence p50"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum(rate(visent_prediction_confidence_bucket[1m])) by (le))",
+          "legendFormat": "Confidence p95"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "logs",
+      "title": "Nhật ký Request thời gian thực (Loki — Tìm theo request_id)",
+      "datasource": { "type": "loki", "uid": "visent-loki" },
+      "gridPos": { "h": 10, "w": 24, "x": 0, "y": 16 },
+      "options": {
+        "showTime": true,
+        "showLabels": true,
+        "wrapLogMessage": true,
+        "enableLogDetails": true,
+        "dedupStrategy": "none"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{job=\"visent-api\"}"
+        }
+      ]
+    }
+  ]
+}
+

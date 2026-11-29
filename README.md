@@ -42,6 +42,7 @@ visent/
 │   ├── module-06-guide.md      # Hướng dẫn thực hành Module 6 (MLflow Tracking, Postgres, Artifacts)
 │   ├── module-07-guide.md      # Hướng dẫn thực hành Module 7 (Continuous Training & Model Registry)
 │   ├── module-08-guide.md      # Hướng dẫn thực hành Module 8 (PhoBERT GPU, ONNX Runtime & Benchmark)
+│   ├── module-09-guide.md      # Hướng dẫn thực hành Module 9 (Prometheus, Grafana, Loki, k6 & Alerting)
 │   ├── architecture.md         # Tài liệu kiến trúc hệ thống (cập nhật dần)
 │   └── runbook.md              # Cẩm nang xử lý sự cố (Module 11)
 ├── data/
@@ -85,3 +86,4 @@ make doctor
   - [Module 6 – Theo dõi thí nghiệm với MLflow (`m6-done`)](docs/module-06-guide.md)
   - [Module 7 – Continuous Training & Model Registry (`m7-done`)](docs/module-07-guide.md)
   - [Module 8 – Nâng cấp lên PhoBERT + ONNX + GPU (`m8-done`)](docs/module-08-guide.md)
+  - [Module 9 – Giám sát với Prometheus, Grafana, Loki & k6 (`m9-done`)](docs/module-09-guide.md)

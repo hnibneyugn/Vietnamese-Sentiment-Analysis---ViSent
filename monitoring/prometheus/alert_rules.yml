@@ -1,0 +1,43 @@
+groups:
+  - name: visent-api-alerts
+    rules:
+      - alert: VisentHighErrorRate
+        expr: |
+          (
+            sum(rate(visent_http_requests_total{status=~"5.."}[5m]))
+            /
+            clamp_min(sum(rate(visent_http_requests_total[5m])), 1e-9)
+          ) > 0.05
+          and sum(rate(visent_http_requests_total[5m])) > 0.05
+        for: 1m
+        labels:
+          severity: critical
+          service: visent-api
+        annotations:
+          summary: "Tỉ lệ lỗi 5xx trên ViSent API vượt ngưỡng 5%"
+          description: "Tỉ lệ request lỗi 5xx trong 5 phút gần nhất đã vượt 5% (hiện tại: {{ $value | humanizePercentage }})."
+
+      - alert: VisentHighLatencyP95
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum(rate(visent_http_request_duration_seconds_bucket{path="/predict"}[5m])) by (le)
+          ) > 0.5
+        for: 1m
+        labels:
+          severity: warning
+          service: visent-api
+        annotations:
+          summary: "Độ trễ p95 của endpoint /predict vượt quá 500ms"
+          description: "Độ trễ phân vị thứ 95 tại /predict hiện đạt {{ $value | printf \"%.3f\" }}s (> 0.5s)."
+
+      - alert: VisentModelNotLoaded
+        expr: visent_model_loaded == 0
+        for: 30s
+        labels:
+          severity: critical
+          service: visent-api
+        annotations:
+          summary: "ViSent API chưa nạp được mô hình vào RAM"
+          description: "Chỉ số visent_model_loaded đang bằng 0 liên tục trong 30 giây."
+
