@@ -1,5 +1,6 @@
 """Bộ kiểm thử toàn diện cho Module 6: MLflow Tracking, Confusion Matrix và Grid Search thực nghiệm."""
 
+import http.client
 import io
 import json
 import urllib.error
@@ -154,6 +155,42 @@ def test_mlflow_tracker_404_create_and_http_errors(
     with pytest.raises(RuntimeError, match=r"Lỗi tải artifact \(500\)"):
         tracker.log_artifact(run_info, dummy_file, "sub/dummy.txt")
 
+    # Kiểm tra retry khi đứt kết nối (RemoteDisconnected): lần 1 lỗi, lần 2 gửi Content-Length thành công
+    retry_attempts = 0
+    captured_headers: dict[str, str] = {}
+
+    def fake_urlopen_retry(req: object, timeout: int = 300) -> MagicMock:
+        nonlocal retry_attempts
+        retry_attempts += 1
+        if retry_attempts == 1:
+            raise http.client.RemoteDisconnected("Remote end closed connection")
+        raw_headers = getattr(req, "headers", {})
+        if isinstance(raw_headers, dict):
+            for k, v in raw_headers.items():
+                captured_headers[str(k)] = str(v)
+        cm = MagicMock()
+        cm.__enter__.return_value.read.return_value = b"{}"
+        return cm
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen_retry)
+    tracker.log_artifact(
+        run_info, dummy_file, "sub/dummy.txt", max_retries=3, retry_delay_sec=0.0
+    )
+    assert retry_attempts == 2
+    assert captured_headers.get("Content-length") == str(len(b"ok")) or (
+        captured_headers.get("Content-Length") == str(len(b"ok"))
+    )
+
+    # Kiểm tra thất bại hoàn toàn sau khi hết số lần retry
+    def fake_urlopen_disconnect(req: object, timeout: int = 300) -> MagicMock:
+        raise http.client.RemoteDisconnected("Remote end closed connection")
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen_disconnect)
+    with pytest.raises(RuntimeError, match=r"Lỗi kết nối khi tải artifact"):
+        tracker.log_artifact(
+            run_info, dummy_file, "sub/dummy.txt", max_retries=2, retry_delay_sec=0.0
+        )
+
 
 def test_train_with_mlflow_and_grid_search_reproducibility(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -246,6 +283,11 @@ def test_module6_infrastructure_files() -> None:
     assert "mlflow" in services
     mlflow_svc = services["mlflow"]
     assert "5001:5000" in mlflow_svc.get("ports", [])
+    assert "--workers 1" in str(mlflow_svc.get("command", ""))
+    assert any(
+        "GUNICORN_CMD_ARGS" in str(env_item)
+        for env_item in mlflow_svc.get("environment", [])
+    )
     assert "save_confusion_matrix" in dir(save_confusion_matrix) or callable(
         save_confusion_matrix
     )

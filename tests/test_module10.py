@@ -1,9 +1,11 @@
 """Bộ kiểm thử toàn diện cho Module 10: Feedback Loop ẩn danh, Drift Detection & Jenkins Retrain."""
 
+import http.client
 import json
 import re
 import types
 import urllib.error
+import urllib.request
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
@@ -369,36 +371,142 @@ def test_evidently_hook_jenkins_trigger_and_cli(
     assert rep_ev.evidently_used is True
     assert "Evidently OK" in html_out.read_text(encoding="utf-8")
 
-    # Kiểm tra trigger_jenkins_retrain (dry_run, crumb + POST, và lỗi mạng)
+    # Kiểm tra trigger_jenkins_retrain (dry_run, API Token, Crumb+CookieJar, fallback 400, và các mã lỗi)
     dry_res = trigger_jenkins_retrain(
         "http://localhost:8081", "visent-retrain", 0.55, "drift", dry_run=True
     )
     assert dry_res["dry_run"] is True
 
-    def fake_urlopen_ok(req: object, timeout: int = 15) -> MagicMock:
-        url = str(getattr(req, "full_url", ""))
-        cm = MagicMock()
-        if "crumbIssuer" in url:
-            cm.__enter__.return_value.read.return_value = (
-                b'{"crumbRequestField": "Jenkins-Crumb", "crumb": "abc"}'
-            )
-        else:
+    # 1) API Token gửi POST trực tiếp không gọi crumbIssuer
+    called_urls: list[str] = []
+
+    class _DirectOpener:
+        def open(self, req: urllib.request.Request, timeout: int = 15) -> MagicMock:
+            called_urls.append(req.full_url)
+            cm = MagicMock()
             cm.__enter__.return_value.status = 201
             cm.__enter__.return_value.headers = {
                 "Location": "http://localhost:8081/queue/item/1"
             }
-        return cm
+            return cm
 
-    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen_ok)
+    monkeypatch.setattr(
+        urllib.request, "build_opener", lambda *args, **kwargs: _DirectOpener()
+    )
     trig_res = trigger_jenkins_retrain(
         "http://localhost:8081",
         "visent-retrain",
         0.55,
         "drift",
-        user="admin",
+        user="binh",
         api_token="tok",
     )
     assert trig_res["triggered"] is True
+    assert not any("crumbIssuer" in u for u in called_urls)
+
+    # 2) Job chưa từng chạy Build #1 -> buildWithParameters trả 400 -> fallback sang /build
+    class _Fallback400Opener:
+        def open(self, req: urllib.request.Request, timeout: int = 15) -> MagicMock:
+            if "buildWithParameters" in req.full_url:
+                raise urllib.error.HTTPError(
+                    req.full_url, 400, "Bad Request", http.client.HTTPMessage(), None
+                )
+            cm = MagicMock()
+            cm.__enter__.return_value.status = 201
+            cm.__enter__.return_value.headers = {
+                "Location": "http://localhost:8081/queue/item/2"
+            }
+            return cm
+
+    monkeypatch.setattr(
+        urllib.request, "build_opener", lambda *args, **kwargs: _Fallback400Opener()
+    )
+    fb_res = trigger_jenkins_retrain(
+        "http://localhost:8081",
+        "visent-retrain",
+        0.55,
+        "drift",
+        user="binh",
+        api_token="tok",
+    )
+    assert fb_res["triggered"] is True
+    assert fb_res["fallback_unparameterized"] is True
+
+    # 3) Basic auth gặp 403 (dùng mật khẩu) -> tự động lấy CSRF Crumb kèm CookieJar và retry thành công
+    class _RetryCrumbOpener:
+        def open(self, req: urllib.request.Request, timeout: int = 15) -> MagicMock:
+            cm = MagicMock()
+            if "crumbIssuer" in req.full_url:
+                cm.__enter__.return_value.read.return_value = (
+                    b'{"crumbRequestField": "Jenkins-Crumb", "crumb": "abc"}'
+                )
+                return cm
+            if (
+                req.headers.get("Jenkins-crumb") != "abc"
+                and req.headers.get("Jenkins-Crumb") != "abc"
+            ):
+                raise urllib.error.HTTPError(
+                    req.full_url, 403, "Forbidden", http.client.HTTPMessage(), None
+                )
+            cm.__enter__.return_value.status = 201
+            cm.__enter__.return_value.headers = {
+                "Location": "http://localhost:8081/queue/item/3"
+            }
+            return cm
+
+    monkeypatch.setattr(
+        urllib.request, "build_opener", lambda *args, **kwargs: _RetryCrumbOpener()
+    )
+    crumb_retry_res = trigger_jenkins_retrain(
+        "http://localhost:8081",
+        "visent-retrain",
+        0.55,
+        "drift",
+        user="binh",
+        api_token="password_not_token",
+    )
+    assert crumb_retry_res["triggered"] is True
+
+    # 4) Không có user/token -> lấy crumb (kể cả rỗng hoặc lỗi lấy crumb) rồi vẫn POST thành công
+    class _AnonEmptyCrumbOpener:
+        def open(self, req: urllib.request.Request, timeout: int = 15) -> MagicMock:
+            if "crumbIssuer" in req.full_url:
+                cm = MagicMock()
+                cm.__enter__.return_value.read.return_value = b"{}"
+                return cm
+            cm = MagicMock()
+            cm.__enter__.return_value.status = 201
+            cm.__enter__.return_value.headers = {
+                "Location": "http://localhost:8081/queue/item/4"
+            }
+            return cm
+
+    monkeypatch.setattr(
+        urllib.request, "build_opener", lambda *args, **kwargs: _AnonEmptyCrumbOpener()
+    )
+    anon_res = trigger_jenkins_retrain(
+        "http://localhost:8081", "visent-retrain", 0.5, "drift"
+    )
+    assert anon_res["triggered"] is True
+
+    class _AnonFailCrumbOpener:
+        def open(self, req: urllib.request.Request, timeout: int = 15) -> MagicMock:
+            if "crumbIssuer" in req.full_url:
+                raise urllib.error.URLError("No crumb")
+            cm = MagicMock()
+            cm.__enter__.return_value.status = 201
+            cm.__enter__.return_value.headers = {
+                "Location": "http://localhost:8081/queue/item/5"
+            }
+            return cm
+
+    monkeypatch.setattr(
+        urllib.request, "build_opener", lambda *args, **kwargs: _AnonFailCrumbOpener()
+    )
+    anon_fail_crumb_res = trigger_jenkins_retrain(
+        "http://localhost:8081", "visent-retrain", 0.5, "drift"
+    )
+    assert anon_fail_crumb_res["triggered"] is True
 
     # CLI drift_main với shifted + --trigger-jenkins --dry-run (exit code 2) và normal (exit code 0)
     assert (
@@ -434,10 +542,52 @@ def test_evidently_hook_jenkins_trigger_and_cli(
         == 0
     )
 
-    def fake_urlopen_fail(req: object, timeout: int = 15) -> MagicMock:
-        raise urllib.error.URLError("Jenkins down")
+    # 5) Các nhánh lỗi HTTP 401 / 403 / 404 / 500 và URLError kèm gợi ý tiếng Việt
+    for code, expected_regex in [
+        (401, r"--jenkins-user"),
+        (403, r"CSRF|API Token"),
+        (404, r"Pipeline job"),
+        (500, r"Không thể kích hoạt job Jenkins"),
+    ]:
 
-    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen_fail)
+        class _HttpErrOpener:
+            err_code = code
+
+            def open(self, req: urllib.request.Request, timeout: int = 15) -> MagicMock:
+                if "crumbIssuer" in req.full_url:
+                    cm = MagicMock()
+                    cm.__enter__.return_value.read.return_value = (
+                        b'{"crumbRequestField": "Jenkins-Crumb", "crumb": "abc"}'
+                    )
+                    return cm
+                raise urllib.error.HTTPError(
+                    req.full_url,
+                    self.err_code,
+                    "Error",
+                    http.client.HTTPMessage(),
+                    None,
+                )
+
+        monkeypatch.setattr(
+            urllib.request, "build_opener", lambda *args, **kwargs: _HttpErrOpener()
+        )
+        with pytest.raises(RuntimeError, match=expected_regex):
+            trigger_jenkins_retrain(
+                "http://localhost:8081",
+                "visent-retrain",
+                0.5,
+                "drift",
+                user="binh",
+                api_token="tok",
+            )
+
+    class _UrlErrOpener:
+        def open(self, req: urllib.request.Request, timeout: int = 15) -> MagicMock:
+            raise urllib.error.URLError("Jenkins down")
+
+    monkeypatch.setattr(
+        urllib.request, "build_opener", lambda *args, **kwargs: _UrlErrOpener()
+    )
     with pytest.raises(RuntimeError, match=r"Không thể kích hoạt job Jenkins"):
         trigger_jenkins_retrain("http://localhost:8081", "visent-retrain", 0.5, "drift")
 

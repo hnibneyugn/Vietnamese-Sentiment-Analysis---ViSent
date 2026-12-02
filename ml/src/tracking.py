@@ -1,5 +1,6 @@
 """Mô-đun tích hợp MLflow Tracking & Model Registry qua REST API chuẩn 2.0 và Artifact Proxy (Module 6 & 7)."""
 
+import http.client
 import json
 import time
 import urllib.error
@@ -239,8 +240,10 @@ class MlflowTracker:
         run_info: MlflowRunInfo,
         local_path: Path,
         artifact_subpath: str | None = None,
+        max_retries: int = 3,
+        retry_delay_sec: float = 2.0,
     ) -> None:
-        """Tải file artifact lên S3/MinIO thông qua MLflow Artifact Proxy (--serve-artifacts)."""
+        """Tải file artifact lên S3/MinIO theo dạng stream kèm retry khi đứt kết nối tạm thời."""
         if not local_path.exists():
             raise FileNotFoundError(
                 f"Không tìm thấy file artifact để tải lên: {local_path}"
@@ -258,21 +261,44 @@ class MlflowTracker:
                 prefix = extracted
 
         upload_url = f"{self.tracking_uri}/api/2.0/mlflow-artifacts/artifacts/{prefix}/{target_name}"
-        file_bytes = local_path.read_bytes()
-        req = urllib.request.Request(
-            url=upload_url,
-            data=file_bytes,
-            headers={"Content-Type": "application/octet-stream"},
-            method="PUT",
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=300) as resp:
-                resp.read()
-        except urllib.error.HTTPError as exc:
-            error_body = exc.read().decode("utf-8", errors="replace")
-            raise RuntimeError(
-                f"Lỗi tải artifact ({exc.code}) lên {upload_url}: {error_body}"
-            ) from exc
+        file_size = local_path.stat().st_size
+        attempts = max(1, max_retries)
+        last_exc: Exception | None = None
+
+        for attempt in range(1, attempts + 1):
+            try:
+                with local_path.open("rb") as fh:
+                    req = urllib.request.Request(
+                        url=upload_url,
+                        data=fh,
+                        headers={
+                            "Content-Type": "application/octet-stream",
+                            "Content-Length": str(file_size),
+                            "Connection": "close",
+                        },
+                        method="PUT",
+                    )
+                    with urllib.request.urlopen(req, timeout=300) as resp:
+                        resp.read()
+                return
+            except urllib.error.HTTPError as exc:
+                error_body = exc.read().decode("utf-8", errors="replace")
+                raise RuntimeError(
+                    f"Lỗi tải artifact ({exc.code}) lên {upload_url}: {error_body}"
+                ) from exc
+            except (
+                http.client.HTTPException,
+                urllib.error.URLError,
+                ConnectionError,
+                TimeoutError,
+            ) as exc:
+                last_exc = exc
+                if attempt < attempts and retry_delay_sec > 0:
+                    time.sleep(retry_delay_sec * attempt)
+
+        raise RuntimeError(
+            f"Lỗi kết nối khi tải artifact '{local_path.name}' lên {upload_url} sau {attempts} lần thử: {last_exc}"
+        ) from last_exc
 
     def end_run(self, run_id: str, status: str = "FINISHED") -> None:
         """Đóng Run trên MLflow với trạng thái hoàn tất (FINISHED hoặc FAILED)."""

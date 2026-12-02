@@ -4,6 +4,7 @@ import argparse
 import base64
 import csv
 import html
+import http.cookiejar
 import importlib
 import json
 import math
@@ -494,6 +495,68 @@ def simulate_current_data(
     return out_path
 
 
+def _post_jenkins_url(
+    opener: urllib.request.OpenerDirector,
+    url: str,
+    headers: dict[str, str],
+) -> dict[str, object]:
+    """Gửi yêu cầu HTTP POST kích hoạt job Jenkins qua opener dùng chung CookieJar."""
+    post_req = urllib.request.Request(
+        url=url,
+        data=b"",
+        headers=headers,
+        method="POST",
+    )
+    with opener.open(post_req, timeout=15) as resp:
+        return {
+            "triggered": True,
+            "status_code": resp.status,
+            "url": url,
+            "queue_location": resp.headers.get("Location", ""),
+        }
+
+
+def _fetch_jenkins_crumb(
+    opener: urllib.request.OpenerDirector,
+    base_url: str,
+    headers: dict[str, str],
+) -> dict[str, str]:
+    """Lấy CSRF Crumb của Jenkins kèm cookie JSESSIONID trên cùng một opener."""
+    updated = dict(headers)
+    try:
+        crumb_req = urllib.request.Request(
+            url=f"{base_url}/crumbIssuer/api/json",
+            headers=headers,
+            method="GET",
+        )
+        with opener.open(crumb_req, timeout=10) as resp:
+            crumb_data = cast(
+                dict[str, object], json.loads(resp.read().decode("utf-8"))
+            )
+            field = str(crumb_data.get("crumbRequestField", ""))
+            crumb = str(crumb_data.get("crumb", ""))
+            if field and crumb:
+                updated[field] = crumb
+    except (urllib.error.HTTPError, urllib.error.URLError, json.JSONDecodeError):
+        pass
+    return updated
+
+
+def _format_jenkins_error_hint(
+    exc: urllib.error.HTTPError | urllib.error.URLError,
+    job_name: str,
+) -> str:
+    """Trả về gợi ý xử lý chi tiết cho các mã lỗi HTTP phổ biến của Jenkins."""
+    if isinstance(exc, urllib.error.HTTPError):
+        hints = {
+            401: " (Gợi ý: sai --jenkins-user hoặc --jenkins-token; kiểm tra lại API Token của tài khoản Jenkins).",
+            403: " (Gợi ý: tài khoản thiếu quyền build hoặc bị chặn CSRF; hãy dùng Jenkins API Token thay vì mật khẩu).",
+            404: f" (Gợi ý: chưa tạo Pipeline job '{job_name}' trên Jenkins hoặc sai tên --jenkins-job).",
+        }
+        return hints.get(exc.code, "")
+    return ""
+
+
 def trigger_jenkins_retrain(
     jenkins_url: str,
     job_name: str,
@@ -504,8 +567,9 @@ def trigger_jenkins_retrain(
     model_backend: str = "phobert",
     dry_run: bool = False,
 ) -> dict[str, object]:
-    """Gọi Jenkins Remote API (kèm CSRF Crumb) để kích hoạt pipeline Jenkinsfile.retrain."""
+    """Gọi Jenkins Remote API (tự động xử lý API Token, CSRF Crumb kèm CookieJar và fallback Build #1)."""
     base_url = jenkins_url.strip().rstrip("/")
+    quoted_job = urllib.parse.quote(job_name)
     query = urllib.parse.urlencode(
         {
             "DRIFT_SCORE": f"{drift_score:.4f}",
@@ -513,55 +577,51 @@ def trigger_jenkins_retrain(
             "MODEL_BACKEND": model_backend,
         }
     )
-    trigger_url = (
-        f"{base_url}/job/{urllib.parse.quote(job_name)}/buildWithParameters?{query}"
-    )
+    trigger_url = f"{base_url}/job/{quoted_job}/buildWithParameters?{query}"
+    fallback_url = f"{base_url}/job/{quoted_job}/build"
 
     if dry_run:
         return {"triggered": False, "dry_run": True, "url": trigger_url}
 
     headers: dict[str, str] = {"Accept": "application/json"}
+    has_basic_auth = bool(user and api_token)
     if user and api_token:
         raw_creds = f"{user}:{api_token}".encode()
         headers["Authorization"] = (
             f"Basic {base64.b64encode(raw_creds).decode('ascii')}"
         )
 
-    # Thử lấy CSRF Crumb của Jenkins (nếu bật bảo vệ CSRF)
-    try:
-        crumb_req = urllib.request.Request(
-            url=f"{base_url}/crumbIssuer/api/json",
-            headers=headers,
-            method="GET",
-        )
-        with urllib.request.urlopen(crumb_req, timeout=10) as resp:
-            crumb_data = cast(
-                dict[str, object], json.loads(resp.read().decode("utf-8"))
-            )
-            field = str(crumb_data.get("crumbRequestField", ""))
-            crumb = str(crumb_data.get("crumb", ""))
-            if field and crumb:
-                headers[field] = crumb
-    except (urllib.error.HTTPError, urllib.error.URLError, json.JSONDecodeError):
-        pass
+    cookie_jar = http.cookiejar.CookieJar()
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cookie_jar))
 
-    post_req = urllib.request.Request(
-        url=trigger_url,
-        data=b"",
-        headers=headers,
-        method="POST",
-    )
+    def _send_with_fallback(req_headers: dict[str, str]) -> dict[str, object]:
+        try:
+            return _post_jenkins_url(opener, trigger_url, req_headers)
+        except urllib.error.HTTPError as err:
+            # Build #1 của job mới tạo chưa đăng ký parameters nên Jenkins trả 400 cho buildWithParameters
+            if err.code == 400:
+                res = _post_jenkins_url(opener, fallback_url, req_headers)
+                res["fallback_unparameterized"] = True
+                return res
+            raise
+
     try:
-        with urllib.request.urlopen(post_req, timeout=15) as resp:
-            return {
-                "triggered": True,
-                "status_code": resp.status,
-                "url": trigger_url,
-                "queue_location": resp.headers.get("Location", ""),
-            }
+        if has_basic_auth:
+            # Dùng API Token không cần Crumb; gửi Crumb không khớp cookie trên Jenkins 2.x sẽ gây 403
+            try:
+                return _send_with_fallback(headers)
+            except urllib.error.HTTPError as auth_err:
+                if auth_err.code != 403:
+                    raise
+                crumb_headers = _fetch_jenkins_crumb(opener, base_url, headers)
+                return _send_with_fallback(crumb_headers)
+
+        crumb_headers = _fetch_jenkins_crumb(opener, base_url, headers)
+        return _send_with_fallback(crumb_headers)
     except (urllib.error.HTTPError, urllib.error.URLError) as exc:
+        hint = _format_jenkins_error_hint(exc, job_name)
         raise RuntimeError(
-            f"Không thể kích hoạt job Jenkins '{job_name}' tại {base_url}: {exc}"
+            f"Không thể kích hoạt job Jenkins '{job_name}' tại {base_url}: {exc}{hint}"
         ) from exc
 
 
