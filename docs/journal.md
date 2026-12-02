@@ -205,12 +205,23 @@
 
 ---
 
-## Module 10 – Drift và Retrain tự động – <ngày>
+## Module 10 – Drift và Retrain tự động – 2026-12-02
 - **Học được:**
+  - Phân biệt rõ **Data Drift** (Length PSI, OOV Ratio), **Prediction Drift** (Label JSD) và **Concept Drift** (tỉ lệ sai `Feedback Error Rate` thu thập từ người dùng).
+  - Xây dựng **Feedback Loop ẩn danh PII** trên giao diện React (`Đúng` / `Sai (Cần sửa nhãn)` -> che `[PHONE]`, `[EMAIL]`, `[URL]` -> `POST /feedback` -> ghi JSONL vào volume chung `visent_logs` -> xuất Prometheus `visent_feedback_total`).
+  - Viết job phát hiện Drift ([drift.py](file:///d:/test%20claude/New%20folder/mlops%20practice/ml/src/monitoring/drift.py)) sinh báo cáo HTML/JSON (hỗ trợ hook Evidently), áp dụng Laplace smoothing cho PSI và tự động gọi Jenkins API kích hoạt [Jenkinsfile.retrain](file:///d:/test%20claude/New%20folder/mlops%20practice/pipelines/Jenkinsfile.retrain) chạy 7 stage (gộp feedback -> kiểm định dữ liệu -> tái huấn luyện PhoBERT trên GPU -> đi qua đúng Quality Gate Module 7 -> Verify Live API).
+  - Thực hành "Phá thử" đặt sai ngưỡng (`--threshold 0.01` trên `normal` gây báo động giả False Positive đốt GPU; `--threshold 0.99` trên `shifted` gây False Negative bỏ lọt suy giảm mô hình).
 - **Lỗi gặp phải & nguyên nhân:**
+  - *Quên gắn API Token & lỗi kích hoạt Jenkins API:* Ban đầu quên truyền `--jenkins-token` và logic `trigger_jenkins_retrain` lấy CSRF Crumb tách biệt mất cookie `JSESSIONID` + chưa fallback cho Build #1. Đã sửa hoàn chỉnh dùng `CookieJar`, ưu tiên API Token Basic Auth trực tiếp, fallback `/build` khi gặp `HTTP 400` và bổ sung gợi ý `401/403/404`.
+  - *`http.client.RemoteDisconnected` ở Stage 5 khi đẩy `phobert_onnx.zip` (~500 MB) lên MLflow:* `visent-mlflow` timeout mặc định ngắn và client nạp toàn bộ 500 MB vào RAM. Đã khắc phục bằng `--workers 1` + `GUNICORN_CMD_ARGS=--timeout 300` trong `docker-compose.data.yml` và streaming PUT + retry 3 lần trong `ml/src/tracking.py`.
 - **Trả lời câu hỏi Tự kiểm tra:**
+  - *Khi nào retrain tự động là nguy hiểm?* ->
+    - *(Đúng như bạn nêu)* Khi phó mặc hoàn toàn cho tự động hóa mà thiếu kiểm soát, sai sót có thể tích tụ âm thầm cho đến khi hậu quả quá nặng và rất khó khắc phục (ví dụ dữ liệu feedback bị đầu độc/spam nhãn `Sai`, biến động mùa vụ flashsale nhất thời gây mất kiến thức tổng quát, hoặc lỗi dữ liệu thượng nguồn).
+  - *Vì sao dù đã có Drift Detection tự động, hệ thống production vẫn bắt buộc phải có Quality Gate (hoặc bước người duyệt) trước khi đẩy mô hình mới lên `@production`?* ->
+    - *(Đúng như bạn trả lời)* Môi trường Production khác biệt hoàn toàn với Develop cả về dữ liệu thực lẫn mức độ rủi ro vận hành; bắt buộc phải có hàng rào kiểm tra cuối (**Quality Gate** đo `test_macro_f1` + độ trễ + smoke test, và tùy chọn duyệt tay `AUTO_PROMOTE=false`) mới đủ chắc chắn trước khi phục vụ người dùng thật.
 - **Điều còn chưa hiểu (hỏi lại sau):**
-- **Thời gian thực tế:**
+  - Cách quét lỗ hổng bảo mật cho Docker image, Dockerfile và ngăn chặn lộ secret trong Git (`Trivy`, `hadolint`, `gitleaks`), cũng như chiến lược sao lưu & diễn tập khôi phục Postgres + MinIO + Runbook sự cố (sẽ học ở Module 11).
+- **Thời gian thực tế:** 2.0 giờ
 
 ---
 

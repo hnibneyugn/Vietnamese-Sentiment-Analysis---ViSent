@@ -43,6 +43,7 @@ visent/
 │   ├── module-07-guide.md      # Hướng dẫn thực hành Module 7 (Continuous Training & Model Registry)
 │   ├── module-08-guide.md      # Hướng dẫn thực hành Module 8 (PhoBERT GPU, ONNX Runtime & Benchmark)
 │   ├── module-09-guide.md      # Hướng dẫn thực hành Module 9 (Prometheus, Grafana, Loki, k6 & Alerting)
+│   ├── module-10-guide.md      # Hướng dẫn thực hành Module 10 (Feedback PII, Drift Detection & Auto-Retrain)
 │   ├── architecture.md         # Tài liệu kiến trúc hệ thống (cập nhật dần)
 │   └── runbook.md              # Cẩm nang xử lý sự cố (Module 11)
 ├── data/
@@ -87,3 +88,4 @@ make doctor
   - [Module 7 – Continuous Training & Model Registry (`m7-done`)](docs/module-07-guide.md)
   - [Module 8 – Nâng cấp lên PhoBERT + ONNX + GPU (`m8-done`)](docs/module-08-guide.md)
   - [Module 9 – Giám sát với Prometheus, Grafana, Loki & k6 (`m9-done`)](docs/module-09-guide.md)
+  - [Module 10 – Drift & Retrain tự động (`m10-done`)](docs/module-10-guide.md)
