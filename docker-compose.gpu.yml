@@ -13,6 +13,7 @@ services:
     volumes:
       - hf_cache:/root/.cache/huggingface
       - jenkins_gpu_work:/home/jenkins/agent
+      - visent_logs:/var/log/visent:ro
       - ./:/workspace/visent:ro
     networks:
       - visent-net
@@ -30,6 +31,9 @@ volumes:
     name: visent_hf_cache
   jenkins_gpu_work:
     name: visent_jenkins_gpu_work
+  visent_logs:
+    external: true
+    name: visent_logs
 
 networks:
   visent-net:

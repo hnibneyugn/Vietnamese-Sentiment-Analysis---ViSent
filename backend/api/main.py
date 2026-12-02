@@ -13,6 +13,11 @@ import joblib
 from fastapi import FastAPI, HTTPException, Request, Response, status
 from fastapi.responses import PlainTextResponse
 
+from backend.api.feedback import (
+    compute_feedback_stats,
+    record_feedback,
+    record_inference_sample,
+)
 from backend.api.observability import (
     PROMETHEUS_CONTENT_TYPE,
     apply_chaos_if_configured,
@@ -21,6 +26,9 @@ from backend.api.observability import (
     metrics_store,
 )
 from backend.api.schemas import (
+    FeedbackRequest,
+    FeedbackResponse,
+    FeedbackStatsResponse,
     HealthResponse,
     PredictRequest,
     PredictResponse,
@@ -194,8 +202,8 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(
     title="ViSent MLOps API",
-    description="API phân tích cảm xúc bình luận tiếng Việt (TF-IDF / PhoBERT ONNX, MLflow Registry & Prometheus).",
-    version="0.9.0",
+    description="API phân tích cảm xúc bình luận tiếng Việt (TF-IDF / PhoBERT ONNX, MLflow Registry, Prometheus & Drift Loop).",
+    version="0.10.0",
     lifespan=lifespan,
 )
 
@@ -356,8 +364,55 @@ def predict_sentiment(payload: PredictRequest, request: Request) -> PredictRespo
         state_obj.pred_confidence = best_confidence
         state_obj.pred_model_version = model_version or "local"
 
+    if os.getenv("PREDICTIONS_FILE", "").strip():
+        record_inference_sample(
+            text=payload.text,
+            predicted_label=best_label,
+            confidence=best_confidence,
+            model_version=model_version or "local",
+        )
+
     return PredictResponse(
         label=best_label,
         confidence=best_confidence,
         model_version=model_version,
+    )
+
+
+@app.post("/feedback", response_model=FeedbackResponse, tags=["Feedback"])
+def submit_feedback(payload: FeedbackRequest) -> FeedbackResponse:
+    """Lưu phản hồi Đúng/Sai của người dùng (đã ẩn danh PII) cho vòng lặp Retrain."""
+    record, saved = record_feedback(
+        text=payload.text,
+        predicted_label=payload.predicted_label,
+        confidence=payload.confidence,
+        is_correct=payload.is_correct,
+        corrected_label=payload.corrected_label,
+        model_version=payload.model_version,
+    )
+    metrics_store.record_feedback_metric(payload.is_correct)
+    eff_label = cast(SentimentLabel, str(record["effective_label"]))
+    return FeedbackResponse(
+        feedback_id=str(record["feedback_id"]),
+        saved=saved,
+        anonymized_text=str(record["anonymized_text"]),
+        effective_label=eff_label,
+        detail=(
+            "Đã ghi nhận phản hồi ẩn danh để phục vụ theo dõi Drift & Retrain."
+            if saved
+            else "Đã ghi nhận phản hồi trong bộ nhớ nhưng không ghi được ra đĩa."
+        ),
+    )
+
+
+@app.get("/feedback/stats", response_model=FeedbackStatsResponse, tags=["Feedback"])
+def get_feedback_stats() -> FeedbackStatsResponse:
+    """Trả về thống kê số lượt phản hồi Đúng/Sai từ người dùng."""
+    stats = compute_feedback_stats()
+    return FeedbackStatsResponse(
+        total_feedback=int(stats["total_feedback"]),
+        correct_count=int(stats["correct_count"]),
+        incorrect_count=int(stats["incorrect_count"]),
+        feedback_accuracy=float(stats["feedback_accuracy"]),
+        feedback_error_rate=float(stats["feedback_error_rate"]),
     )

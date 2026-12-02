@@ -1,9 +1,9 @@
 {
   "device": "cuda",
   "num_samples": 6,
-  "pytorch_latency_ms": 0.01,
+  "pytorch_latency_ms": 0.02,
   "onnx_cpu_latency_ms": 0.01,
-  "speedup_vs_pytorch": 1.0,
+  "speedup_vs_pytorch": 2.0,
   "max_prob_diff": 0.0,
   "predictions_match": true,
   "onnx_zip_path": "models\\phobert_onnx.zip"

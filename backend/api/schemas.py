@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from ml.src.preprocess import preprocess_text
 
@@ -82,3 +82,58 @@ class ReloadResponse(BaseModel):
     model_version: str | None = None
     model_alias: str | None = None
     detail: str
+
+
+class FeedbackRequest(BaseModel):
+    """Schema yêu cầu lưu phản hồi Đúng/Sai từ người dùng để phục vụ Retrain (Module 10)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    text: str = Field(..., min_length=1, max_length=2000)
+    predicted_label: SentimentLabel
+    confidence: float = Field(..., ge=0.0, le=1.0)
+    is_correct: bool
+    corrected_label: SentimentLabel | None = None
+    model_version: str | None = None
+
+    @field_validator("text")
+    @classmethod
+    def validate_feedback_text(cls, value: str) -> str:
+        """Đảm bảo văn bản phản hồi vẫn còn nội dung hợp lệ sau tiền xử lý."""
+        cleaned = preprocess_text(value)
+        if not cleaned:
+            raise ValueError(
+                "Văn bản phản hồi không được rỗng hoặc chỉ chứa ký tự đặc biệt."
+            )
+        return value.strip()
+
+    @model_validator(mode="after")
+    def validate_correction_consistency(self) -> "FeedbackRequest":
+        """Kiểm tra bắt buộc có nhãn sửa đúng (corrected_label) nếu đánh dấu dự đoán Sai."""
+        if not self.is_correct and self.corrected_label is None:
+            raise ValueError(
+                "Vui lòng chọn nhãn đúng (corrected_label) khi phản hồi mô hình dự đoán sai."
+            )
+        if self.is_correct and self.corrected_label is None:
+            self.corrected_label = self.predicted_label
+        return self
+
+
+class FeedbackResponse(BaseModel):
+    """Schema phản hồi sau khi lưu dữ liệu ẩn danh vào Feedback Loop."""
+
+    feedback_id: str
+    saved: bool
+    anonymized_text: str
+    effective_label: SentimentLabel
+    detail: str
+
+
+class FeedbackStatsResponse(BaseModel):
+    """Schema thống kê phản hồi Đúng/Sai từ người dùng."""
+
+    total_feedback: int
+    correct_count: int
+    incorrect_count: int
+    feedback_accuracy: float
+    feedback_error_rate: float

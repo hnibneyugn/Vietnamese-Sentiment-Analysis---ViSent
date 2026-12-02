@@ -1,0 +1,170 @@
+pipeline {
+    agent { label 'gpu' }
+
+    parameters {
+        string(name: 'DRIFT_SCORE', defaultValue: '0.0', description: 'Điểm Drift đo được từ hệ thống giám sát')
+        string(name: 'TRIGGER_REASON', defaultValue: 'manual_or_drift', description: 'Lý do kích hoạt Retrain')
+        choice(name: 'MODEL_BACKEND', choices: ['phobert', 'baseline'], description: 'Chọn kiến trúc mô hình khi Retrain')
+        string(name: 'MLFLOW_TRACKING_URI', defaultValue: 'http://mlflow:5000', description: 'Địa chỉ MLflow Server nội bộ')
+        string(name: 'MINIO_ENDPOINT', defaultValue: 'http://minio:9000', description: 'Địa chỉ MinIO S3 nội bộ')
+        string(name: 'MODEL_NAME', defaultValue: 'visent-sentiment', description: 'Tên Registered Model trên MLflow Registry')
+        string(name: 'MIN_F1_THRESHOLD', defaultValue: '0.65', description: 'Ngưỡng sàn Macro F1 cho Quality Gate')
+        string(name: 'MIN_DELTA', defaultValue: '0.0', description: 'Mức cải thiện F1 tối thiểu so với @production')
+        booleanParam(name: 'AUTO_PROMOTE', defaultValue: true, description: 'Tự động promote @production nếu vượt qua Quality Gate Module 7')
+        string(name: 'API_RELOAD_URL', defaultValue: 'http://visent-api:8000/model/reload', description: 'Endpoint hot-reload của FastAPI')
+        string(name: 'FEEDBACK_FILE', defaultValue: '/var/log/visent/feedback.jsonl', description: 'File JSONL chứa phản hồi đã ẩn danh từ người dùng')
+    }
+
+    environment {
+        VENV_DIR = "${WORKSPACE}/.venv-train"
+        PYTHONPATH = "${WORKSPACE}"
+    }
+
+    stages {
+        stage('Checkout & Setup') {
+            steps {
+                sh '''
+                    echo "=== [Retrain Stage 1] Chuẩn bị mã nguồn & Môi trường huấn luyện ==="
+                    echo "Drift Score=${DRIFT_SCORE:-0.0} | Lý do=${TRIGGER_REASON:-manual}"
+                    find backend ml scripts tests -type f -name "*.py" -exec chmod 644 {} +
+                    git rev-parse --short HEAD > .git_short_sha
+                    if python3 -c "import torch, transformers, onnxruntime, dvc" 2>/dev/null; then
+                        mkdir -p "${VENV_DIR}/bin"
+                        ln -sf "$(which python3)" "${VENV_DIR}/bin/python"
+                        ln -sf "$(which dvc)" "${VENV_DIR}/bin/dvc"
+                    else
+                        python3 -m venv "${VENV_DIR}"
+                        "${VENV_DIR}/bin/pip" install --upgrade pip
+                        "${VENV_DIR}/bin/pip" install -r requirements.txt "dvc[s3]>=3.50.0"
+                    fi
+                '''
+            }
+        }
+
+        stage('DVC Pull') {
+            steps {
+                sh '''
+                    echo "=== [Retrain Stage 2] Kéo tập dữ liệu gốc từ MinIO S3 qua DVC ==="
+                    MINIO_URL="${MINIO_ENDPOINT:-http://minio:9000}"
+                    S3_KEY="${MINIO_ACCESS_KEY:-minioadmin}"
+                    S3_SECRET="${MINIO_SECRET_KEY:-minioadmin123}"
+                    ${VENV_DIR}/bin/dvc remote modify --local minio endpointurl "${MINIO_URL}"
+                    ${VENV_DIR}/bin/dvc remote modify --local minio access_key_id "${S3_KEY}"
+                    ${VENV_DIR}/bin/dvc remote modify --local minio secret_access_key "${S3_SECRET}"
+                    AWS_ACCESS_KEY_ID="${S3_KEY}" AWS_SECRET_ACCESS_KEY="${S3_SECRET}" ${VENV_DIR}/bin/dvc pull -f data/raw/reviews_sample.csv.dvc || true
+                '''
+            }
+        }
+
+        stage('Merge Feedback Data') {
+            steps {
+                sh '''
+                    echo "=== [Retrain Stage 3] Gộp Feedback người dùng (đã ẩn danh PII) vào tập huấn luyện ==="
+                    FB_PATH="${FEEDBACK_FILE:-/var/log/visent/feedback.jsonl}"
+                    ${VENV_DIR}/bin/python -m backend.api.feedback \
+                        --merge \
+                        --base data/raw/reviews_sample.csv \
+                        --feedback "${FB_PATH}" \
+                        --out data/raw/reviews_retrain.csv
+                '''
+            }
+        }
+
+        stage('Validate Merged Data') {
+            steps {
+                sh '''
+                    echo "=== [Retrain Stage 4] Kiểm định chất lượng tập dữ liệu sau khi gộp Feedback ==="
+                    ${VENV_DIR}/bin/python -m ml.src.data.validate --data-path data/raw/reviews_retrain.csv
+                '''
+            }
+        }
+
+        stage('Retrain & MLflow Log') {
+            steps {
+                sh '''
+                    echo "=== [Retrain Stage 5] Tái huấn luyện trên dữ liệu gộp & Log MLflow ==="
+                    export PATH="${VENV_DIR}/bin:${PATH}"
+                    MLFLOW_URI="${MLFLOW_TRACKING_URI:-http://mlflow:5000}"
+                    BACKEND="${MODEL_BACKEND:-phobert}"
+                    GIT_SHA=$(cat .git_short_sha)
+                    python -c "
+from pathlib import Path
+from ml.src.data.prepare import prepare_data
+prepare_data(
+    raw_csv_path=Path('data/raw/reviews_retrain.csv'),
+    train_out_path=Path('data/processed/train.csv'),
+    test_out_path=Path('data/processed/test.csv'),
+)
+"
+                    if [ "${BACKEND}" = "phobert" ]; then
+                        python -m ml.src.models.train_phobert \
+                            --data-path data/processed/train.csv \
+                            --test-path data/processed/test.csv \
+                            --tracking-uri "${MLFLOW_URI}" \
+                            --run-name "retrain_phobert_${GIT_SHA}_b${BUILD_NUMBER}" \
+                            --run-metadata-out metrics/train_run.json
+                    else
+                        python -m ml.src.models.train \
+                            --data-path data/processed/train.csv \
+                            --tracking-uri "${MLFLOW_URI}" \
+                            --run-name "retrain_baseline_${GIT_SHA}_b${BUILD_NUMBER}" \
+                            --run-metadata-out metrics/train_run.json
+                    fi
+                '''
+            }
+        }
+
+        stage('Quality Gate & Promote') {
+            steps {
+                sh '''
+                    echo "=== [Retrain Stage 6] Chạy lại đúng Quality Gate của Module 7 ==="
+                    MLFLOW_URI="${MLFLOW_TRACKING_URI:-http://mlflow:5000}"
+                    REG_MODEL="${MODEL_NAME:-visent-sentiment}"
+                    MIN_F1="${MIN_F1_THRESHOLD:-0.65}"
+                    DELTA="${MIN_DELTA:-0.0}"
+                    RELOAD_URL="${API_RELOAD_URL:-http://visent-api:8000/model/reload}"
+                    DO_PROMOTE="${AUTO_PROMOTE:-true}"
+
+                    PROMOTE_FLAGS=""
+                    if [ "${DO_PROMOTE}" != "true" ]; then
+                        PROMOTE_FLAGS="--no-promote"
+                    fi
+                    ${VENV_DIR}/bin/python -m scripts.promote_model \
+                        --tracking-uri "${MLFLOW_URI}" \
+                        --model-name "${REG_MODEL}" \
+                        --run-metadata metrics/train_run.json \
+                        --min-f1 "${MIN_F1}" \
+                        --min-delta "${DELTA}" \
+                        --reload-url "${RELOAD_URL}" \
+                        ${PROMOTE_FLAGS}
+                '''
+            }
+        }
+
+        stage('Verify Live API') {
+            when {
+                expression { return params.AUTO_PROMOTE != false }
+            }
+            steps {
+                sh '''
+                    echo "=== [Retrain Stage 7] Kiểm tra API sau khi Retrain & Promote ==="
+                    ${VENV_DIR}/bin/python -c "
+import json, os, urllib.request
+reload_url = os.environ.get('API_RELOAD_URL') or 'http://visent-api:8000/model/reload'
+base_url = reload_url.removesuffix('/model/reload')
+with urllib.request.urlopen(f'{base_url}/ready', timeout=5) as resp:
+    data = json.loads(resp.read().decode('utf-8'))
+    print('API /ready:', data)
+    assert resp.status == 200 and data.get('ready') is True
+"
+                '''
+            }
+        }
+    }
+
+    post {
+        always {
+            archiveArtifacts artifacts: 'metrics/*.json,reports/*.html,reports/*.json', allowEmptyArchive: true
+        }
+    }
+}

@@ -11,6 +11,8 @@ services:
       - MLFLOW_MODEL_NAME=${MLFLOW_MODEL_NAME:-visent-sentiment}
       - MLFLOW_MODEL_ALIAS=${MLFLOW_MODEL_ALIAS:-production}
       - LOG_FILE=/var/log/visent/api.log
+      - FEEDBACK_FILE=/var/log/visent/feedback.jsonl
+      - PREDICTIONS_FILE=/var/log/visent/predictions.jsonl
       - CHAOS_SLEEP_MS=${CHAOS_SLEEP_MS:-0}
       - CHAOS_ERROR_RATE=${CHAOS_ERROR_RATE:-0.0}
     volumes:

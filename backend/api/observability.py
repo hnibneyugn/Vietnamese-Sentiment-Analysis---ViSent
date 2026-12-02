@@ -67,6 +67,7 @@ class PrometheusMetricsStore:
         self._confidence_sum: float = 0.0
         self._confidence_count: int = 0
         self._model_loaded: int = 0
+        self._feedbacks: dict[str, int] = {}
 
     def reset(self) -> None:
         """Đặt lại toàn bộ bộ đếm về trạng thái ban đầu (hữu ích khi kiểm thử)."""
@@ -81,6 +82,7 @@ class PrometheusMetricsStore:
             self._confidence_sum = 0.0
             self._confidence_count = 0
             self._model_loaded = 0
+            self._feedbacks.clear()
 
     def inc_in_progress(self) -> None:
         """Tăng số request đang được xử lý đồng thời lên 1."""
@@ -141,6 +143,12 @@ class PrometheusMetricsStore:
                     self._confidence_buckets[idx] += 1
             self._confidence_sum += clamped_conf
             self._confidence_count += 1
+
+    def record_feedback_metric(self, is_correct: bool) -> None:
+        """Ghi nhận số lượt phản hồi Đúng/Sai của người dùng vào bộ đếm Prometheus."""
+        key = "true" if is_correct else "false"
+        with self._lock:
+            self._feedbacks[key] = self._feedbacks.get(key, 0) + 1
 
     def render_prometheus(self) -> str:
         """Xuất toàn bộ chỉ số dưới định dạng văn bản Prometheus 0.0.4."""
@@ -214,6 +222,14 @@ class PrometheusMetricsStore:
             )
             lines.append("# TYPE visent_model_loaded gauge")
             lines.append(f"visent_model_loaded {self._model_loaded}")
+
+            lines.append(
+                "# HELP visent_feedback_total Tổng số lượt phản hồi Đúng/Sai từ người dùng."
+            )
+            lines.append("# TYPE visent_feedback_total counter")
+            for is_corr, count in sorted(self._feedbacks.items()):
+                lbl = _format_labels({"is_correct": is_corr})
+                lines.append(f"visent_feedback_total{lbl} {count}")
 
         return "\n".join(lines) + "\n"
 
