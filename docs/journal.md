@@ -225,12 +225,25 @@
 
 ---
 
-## Module 11 – Hardening – <ngày>
+## Module 11 – Hardening – 2026-12-23
 - **Học được:**
+  - Áp dụng **Supply Chain Security** và gắn 3 lớp quét DevSecOps (**Gitleaks**, **Hadolint**, **Trivy FS & Image**) vào 2 stage mới `Security Scan (Static)` và `Trivy Image Scan` trong [pipelines/Jenkinsfile](file:///d:/test%20claude/New%20folder/mlops%20practice/pipelines/Jenkinsfile).
+  - Loại bỏ toàn bộ mật khẩu hardcode khỏi Docker Compose và Jenkinsfiles; chuyển sang `.env` (gitignored), `.env.example` và **Jenkins Credentials** (`minio-creds`, `registry-creds`).
+  - Xây dựng CLI [security_scan.py](file:///d:/test%20claude/New%20folder/mlops%20practice/scripts/security_scan.py) (98% cov), [backup_restore.py](file:///d:/test%20claude/New%20folder/mlops%20practice/scripts/backup_restore.py) (98% cov) và cẩm nang xử lý sự cố [runbook.md](file:///d:/test%20claude/New%20folder/mlops%20practice/docs/runbook.md).
+  - Thực hiện thành công diễn tập khôi phục (**Restore Drill**): xác minh SHA-256 (`ae1cf8dcdf05...`), khôi phục **71 bảng PostgreSQL** (`mlflow_restore_drill`) và 2 bucket MinIO (`drill-visent-dvc`, `drill-visent-mlflow`).
+  - Thực hành "Phá thử" Gitleaks bắt secret giả (`AKIA...` -> `leaks found: 1`, `Exit code: 1`).
 - **Lỗi gặp phải & nguyên nhân:**
+  - *`trivy fs` bị treo/chậm:* Quét `--scanners vuln,secret` không loại trừ `models/`, `.venv/`, `node_modules/`. Đã sửa sang `--scanners vuln` kèm `--skip-dirs` và hiển thị 25 dòng cuối khi `FAIL`.
+  - *PowerShell 5.1 chèn `UTF-8 BOM` vào `.env`:* `Set-Content -Encoding UTF8` thêm `\ufeff` khiến thiếu `MINIO_ROOT_USER`. Đã sửa `load_env_file` sang `utf-8-sig` kèm test hồi quy.
+  - *`DROP DATABASE cannot run inside a transaction block`:* Do gộp 2 lệnh vào 1 cờ `-c` của `psql`. Đã tách thành 2 cờ `-c` riêng biệt.
+  - *`Trivy Image Scan` bắt 3 CVE `CRITICAL` thật trên `visent-web` (Alpine 3.21.3):* `CVE-2026-111497` (`brotli-libs`), `CVE-2026-31789` (`libcrypto3`, `libssl3`). Đã vá bằng `apk upgrade --no-cache` và hạ quyền về `USER 101` trong `Dockerfile.web`.
+  - *Lưu ý Gitleaks v8:* Khóa ví dụ AWS có chữ `EXAMPLE` (`AKIAIOSFODNN7EXAMPLE`) nằm trong allowlist mặc định để tránh báo nhầm tài liệu.
 - **Trả lời câu hỏi Tự kiểm tra:**
+  - *Backup chưa từng khôi phục thử có đáng tin không? Vì sao?* ->
+    - *(Đúng như bạn trả lời)* **Đương nhiên là không** — nếu chưa từng diễn tập khôi phục thì không thể đảm bảo hệ thống chạy lại bình thường khi gặp sự cố thật (*Schrödinger's Backup*). Minh chứng trực tiếp là trong buổi diễn tập Module 11, chúng ta đã phát hiện và sửa được ngay lỗi `UTF-8 BOM` trên `.env` và lỗi transaction `DROP DATABASE` trong `psql`.
 - **Điều còn chưa hiểu (hỏi lại sau):**
-- **Thời gian thực tế:**
+  - Cách đóng gói tự động dựng lại toàn bộ hệ thống từ con số 0 bằng 1 lệnh (`make bootstrap && make up`) và hoàn thiện tài liệu kiến trúc tổng thể `docs/architecture.md` (sẽ làm ở Module 12 – Capstone).
+- **Thời gian thực tế:** 2.0 giờ
 
 ---
 
