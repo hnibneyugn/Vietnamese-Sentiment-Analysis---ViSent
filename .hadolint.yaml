@@ -1,0 +1,13 @@
+# Cấu hình Hadolint kiểm tra bảo mật & best-practice cho toàn bộ Dockerfile (Module 11)
+# Chỉ chặn build khi gặp mức error trở lên; các cảnh báo phong cách ồn ào được liệt kê rõ ràng.
+failure-threshold: error
+
+ignored:
+  # Không ép ghim phiên bản apt từng patch lẻ vì image Debian thường xuyên vá bảo mật định kỳ
+  - DL3008
+  # Cho phép pip cài từ requirements*.txt thay vì ghim mọi gói con ngay trong câu lệnh RUN
+  - DL3013
+  # Cho phép npm install khi thư mục frontend chưa khóa cứng lockfile toàn cục
+  - DL3016
+  # Cho phép tham chiếu tag latest ở các image nội bộ/helper đã được kiểm soát riêng
+  - DL3007

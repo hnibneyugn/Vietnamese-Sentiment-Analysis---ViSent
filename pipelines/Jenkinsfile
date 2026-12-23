@@ -34,6 +34,56 @@ pipeline {
             }
         }
 
+        stage('Security Scan (Static)') {
+            steps {
+                sh '''
+                    echo "=== [Security Gate 1] Quét Gitleaks, Hadolint và Trivy Filesystem ==="
+                    SCAN_VOL="visent_scan_${BUILD_NUMBER:-local}"
+                    HELPER_NAME="visent-scan-copy-${BUILD_NUMBER:-local}"
+                    cleanup() {
+                        docker rm -f "${HELPER_NAME}" >/dev/null 2>&1 || true
+                        docker volume rm -f "${SCAN_VOL}" >/dev/null 2>&1 || true
+                    }
+                    trap cleanup EXIT
+
+                    docker volume create "${SCAN_VOL}" >/dev/null
+                    docker create --name "${HELPER_NAME}" -v "${SCAN_VOL}:/src" alpine:3.20 >/dev/null
+                    docker cp . "${HELPER_NAME}:/src/"
+                    docker rm -f "${HELPER_NAME}" >/dev/null
+
+                    # 1. Gitleaks: chặn commit/file chứa secret rò rỉ
+                    docker run --rm -v "${SCAN_VOL}:/src:ro" \
+                        zricethezav/gitleaks:v8.21.2 detect \
+                        --source /src --no-git --redact --exit-code 1
+
+                    # 2. Hadolint: kiểm tra chuẩn bảo mật và best-practice cho toàn bộ Dockerfile
+                    for df in Dockerfile.api Dockerfile.web Dockerfile.mlflow Dockerfile.jenkins Dockerfile.gpu-agent; do
+                        echo "--- Hadolint: ${df} ---"
+                        docker run --rm -i hadolint/hadolint:v2.12.0-alpine \
+                            hadolint --failure-threshold error - < "${df}"
+                    done
+
+                    # 3. Trivy FS: quét lỗ hổng dependency CRITICAL trên filesystem (bỏ qua thư mục nặng; secret đã có Gitleaks)
+                    docker run --rm \
+                        -v "${SCAN_VOL}:/src:ro" \
+                        -v trivy_cache:/root/.cache/ \
+                        aquasec/trivy:0.58.1 fs \
+                        --scanners vuln \
+                        --severity CRITICAL \
+                        --ignore-unfixed \
+                        --skip-dirs /src/.venv \
+                        --skip-dirs /src/.venv-ci \
+                        --skip-dirs /src/.venv-train \
+                        --skip-dirs /src/frontend/node_modules \
+                        --skip-dirs /src/models \
+                        --skip-dirs /src/backups \
+                        --skip-dirs /src/.git \
+                        --exit-code 1 \
+                        /src
+                '''
+            }
+        }
+
         stage('Test & Coverage') {
             steps {
                 sh '''
@@ -56,6 +106,26 @@ pipeline {
                     ${VENV_DIR}/bin/python -m ml.src.models.train
                     docker build -f Dockerfile.api -t ${REGISTRY_URL}/visent-api:${IMAGE_TAG} .
                     docker build -f Dockerfile.web -t ${REGISTRY_URL}/visent-web:${IMAGE_TAG} .
+                '''
+            }
+        }
+
+        stage('Trivy Image Scan') {
+            steps {
+                sh '''
+                    echo "=== [Security Gate 2] Quét lỗ hổng CRITICAL trên Docker Images bằng Trivy ==="
+                    IMAGE_TAG=$(cat .git_short_sha)
+                    for img in "${REGISTRY_URL}/visent-api:${IMAGE_TAG}" "${REGISTRY_URL}/visent-web:${IMAGE_TAG}"; do
+                        echo "--- Trivy Image: ${img} ---"
+                        docker run --rm \
+                            -v /var/run/docker.sock:/var/run/docker.sock \
+                            -v trivy_cache:/root/.cache/ \
+                            aquasec/trivy:0.58.1 image \
+                            --severity CRITICAL \
+                            --ignore-unfixed \
+                            --exit-code 1 \
+                            "${img}"
+                    done
                 '''
             }
         }

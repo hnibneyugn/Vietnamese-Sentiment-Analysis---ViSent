@@ -43,16 +43,16 @@ pipeline {
 
         stage('DVC Pull') {
             steps {
-                sh '''
-                    echo "=== [Retrain Stage 2] Kéo tập dữ liệu gốc từ MinIO S3 qua DVC ==="
-                    MINIO_URL="${MINIO_ENDPOINT:-http://minio:9000}"
-                    S3_KEY="${MINIO_ACCESS_KEY:-minioadmin}"
-                    S3_SECRET="${MINIO_SECRET_KEY:-minioadmin123}"
-                    ${VENV_DIR}/bin/dvc remote modify --local minio endpointurl "${MINIO_URL}"
-                    ${VENV_DIR}/bin/dvc remote modify --local minio access_key_id "${S3_KEY}"
-                    ${VENV_DIR}/bin/dvc remote modify --local minio secret_access_key "${S3_SECRET}"
-                    AWS_ACCESS_KEY_ID="${S3_KEY}" AWS_SECRET_ACCESS_KEY="${S3_SECRET}" ${VENV_DIR}/bin/dvc pull -f data/raw/reviews_sample.csv.dvc || true
-                '''
+                withCredentials([usernamePassword(credentialsId: 'minio-creds', usernameVariable: 'MINIO_ACCESS_KEY', passwordVariable: 'MINIO_SECRET_KEY')]) {
+                    sh '''
+                        echo "=== [Retrain Stage 2] Kéo tập dữ liệu gốc từ MinIO S3 qua DVC ==="
+                        MINIO_URL="${MINIO_ENDPOINT:-http://minio:9000}"
+                        ${VENV_DIR}/bin/dvc remote modify --local minio endpointurl "${MINIO_URL}"
+                        ${VENV_DIR}/bin/dvc remote modify --local minio access_key_id "${MINIO_ACCESS_KEY}"
+                        ${VENV_DIR}/bin/dvc remote modify --local minio secret_access_key "${MINIO_SECRET_KEY}"
+                        AWS_ACCESS_KEY_ID="${MINIO_ACCESS_KEY}" AWS_SECRET_ACCESS_KEY="${MINIO_SECRET_KEY}" ${VENV_DIR}/bin/dvc pull -f data/raw/reviews_sample.csv.dvc || true
+                    '''
+                }
             }
         }
 

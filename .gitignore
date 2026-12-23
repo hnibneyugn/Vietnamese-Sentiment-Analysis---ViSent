@@ -20,6 +20,9 @@ mlartifacts/
 .env.*
 !.env.example
 
+# Backup dumps (Module 11)
+backups/
+
 # IDE & OS
 .vscode/
 .idea/

@@ -1,0 +1,12 @@
+# Cấu hình Gitleaks phát hiện rò rỉ khóa bí mật trong mã nguồn (Module 11)
+title = "ViSent MLOps Gitleaks Config"
+
+[extend]
+# Kế thừa toàn bộ bộ luật phát hiện secret chuẩn của Gitleaks
+useDefault = true
+
+[allowlist]
+description = "Chỉ bỏ qua file mẫu không chứa secret thật"
+paths = [
+  '''^\.env\.example$''',
+]
