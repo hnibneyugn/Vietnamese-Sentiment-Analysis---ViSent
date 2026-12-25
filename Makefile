@@ -3,7 +3,7 @@
 
 PYTHON ?= python3
 
-.PHONY: help doctor setup lint test train run-api security-scan backup restore-drill clean
+.PHONY: help doctor setup lint test train run-api security-scan backup restore-drill bootstrap up down verify clean
 
 help:
 	@echo "================================================================="
@@ -18,6 +18,11 @@ help:
 	@echo "  make security-scan : Quét bảo mật Hadolint, Gitleaks, Trivy FS (Module 11)"
 	@echo "  make backup        : Sao lưu PostgreSQL + MinIO kèm SHA-256 (Module 11)"
 	@echo "  make restore-drill : Diễn tập khôi phục trên DB/bucket sạch (Module 11)"
+	@echo "  make bootstrap     : Khởi tạo .env, mạng, volume và model baseline (Module 12)"
+	@echo "  make up            : Khởi động toàn bộ hệ thống theo thứ tự phụ thuộc (Module 12)"
+	@echo "  make verify        : Kiểm tra sức khỏe toàn bộ 10 endpoint + /predict (Module 12)"
+	@echo "  make down          : Dừng toàn bộ dịch vụ, giữ nguyên volume dữ liệu (Module 12)"
+	@echo "  make clean         : Xóa sạch container & volume để dựng lại từ đầu (Module 12)"
 	@echo "================================================================="
 
 doctor:
@@ -49,3 +54,18 @@ backup:
 
 restore-drill:
 	uv run python -m scripts.backup_restore restore --backup-dir backups/latest --target-db mlflow_restore_drill --bucket-prefix drill- --create-db
+
+bootstrap:
+	uv run python -m scripts.bootstrap bootstrap
+
+up:
+	uv run python -m scripts.bootstrap up
+
+down:
+	uv run python -m scripts.bootstrap down
+
+verify:
+	uv run python -m scripts.bootstrap verify
+
+clean:
+	uv run python -m scripts.bootstrap clean --yes

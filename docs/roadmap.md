@@ -205,7 +205,7 @@ Bản này sắp xếp lại dự án trong `mlops-local-jenkins-spec.md` thành
 | 9 | [x] | [x] | [x] | [x] | [x] | `m9-done` | [module-09-guide.md](module-09-guide.md) |
 | 10 | [x] | [x] | [x] | [x] | [x] | `m10-done` | [module-10-guide.md](module-10-guide.md) |
 | 11 | [x] | [x] | [x] | [x] | [x] | `m11-done` | [module-11-guide.md](module-11-guide.md) |
-| 12 | [ ] | [ ] | [ ] | [ ] | [ ] | `m12-done` | *(Tự động tạo khi xong M12)* |
+| 12 | [x] | [x] | [x] | [x] | [x] | `m12-done` | [module-12-guide.md](module-12-guide.md) |
 
 ## Từ khoá tra cứu theo module
 

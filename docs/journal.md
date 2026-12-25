@@ -247,8 +247,21 @@
 
 ---
 
-## Module 12 – Capstone – <ngày>
+## Module 12 – Capstone – 2026-12-25
 - **Học được:**
+  - Thiết kế cơ chế dựng lại toàn hệ thống **idempotent** từ con số 0 bằng 1 lệnh (`make bootstrap && make up && make verify` hoặc [scripts/bootstrap.py](file:///d:/test%20claude/New%20folder/mlops%20practice/scripts/bootstrap.py)).
+  - Hoàn thiện tài liệu kiến trúc tổng thể [docs/architecture.md](file:///d:/test%20claude/New%20folder/mlops%20practice/docs/architecture.md) (sơ đồ 12 dịch vụ, 5 luồng dữ liệu, 4 ADR, khung thuyết trình 10 phút) và nâng cấp [README.md](file:///d:/test%20claude/New%20folder/mlops%20practice/README.md) tự chủ hoàn toàn.
+  - Toàn bộ dự án đạt **66/66 tests passed**, **0 lỗi `ruff`**, **0 lỗi `mypy --strict` (42 files)**, và **97% tổng branch/line coverage**.
+- **Tóm tắt End-to-End 7 ý cốt lõi (ôn lại nhanh khi quay lại dự án):**
+  1. Push code lên **Gitea** → **Jenkins** chạy lint, **Gitleaks / Hadolint / Trivy FS**, `pytest >= 90%`, build tag Git SHA, quét **Trivy Image** rồi mới đẩy lên **Registry** & staging.
+  2. Dữ liệu lớn quản lý bằng **DVC + MinIO S3** (`dvc.lock`), không commit vào Git.
+  3. Train **PhoBERT** (`fp16` + `grad_accum` vừa 8GB VRAM) trên **GPU Agent**, xuất **ONNX Runtime** chạy CPU nhanh gấp **2.73x** PyTorch CPU.
+  4. Mọi lần train log lên **MLflow** (`Postgres` + `MinIO`); qua **Quality Gate** mới được gắn alias **`@production`**.
+  5. **React + Nginx** (`USER 101`) → **FastAPI** (`appuser`) nạp nóng model qua `/model/reload`, không phải rebuild image.
+  6. **Prometheus** (4 tín hiệu vàng, **`p95/p99`**) + **Promtail/Loki** (`X-Request-ID`) + **Grafana** giám sát thời gian thực.
+  7. **Feedback ẩn danh PII** → **`drift.py`** → tự gọi **`Jenkinsfile.retrain`**, kèm **`backup_restore.py`** (SHA-256 + restore drill) và **`bootstrap.py`** dựng lại từ đầu.
 - **Lỗi gặp phải & nguyên nhân:**
+  - *`visent-api /ready` và `/predict` trả `HTTP 503` sau khi `clean --yes` + `up`:* Cơ chế bảo vệ của Module 7 chặn phục vụ khi MLflow Registry mới trống chưa có `@production`. Khắc phục bằng hàm idempotent `seed_mlflow_production_model()` trong `scripts/bootstrap.py` tự train baseline, gán `@production` và gọi `/model/reload` khi Registry trống (không ghi đè nếu đã có model).
 - **Điều còn chưa hiểu (hỏi lại sau):**
-- **Thời gian thực tế:**
+  - Các hướng mở rộng Production quy mô lớn (tùy chọn): chuyển Compose sang **`k3d` + Helm + ArgoCD** (GitOps), rollout Canary/Blue-Green, A/B testing 2 model, và tự động hóa bootstrap máy chủ bằng Ansible.
+- **Thời gian thực tế:** 1.5 giờ
