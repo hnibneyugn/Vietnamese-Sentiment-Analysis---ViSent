@@ -23,6 +23,10 @@ mlartifacts/
 # Backup dumps (Module 11)
 backups/
 
+# Báo cáo Drift/JUnit và dữ liệu feedback sinh lúc chạy
+reports/
+data/feedback/
+
 # IDE & OS
 .vscode/
 .idea/
